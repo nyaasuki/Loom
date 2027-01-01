@@ -1,11 +1,16 @@
 /** LiteLLM's default password policy. The server still has the last word. */
-export const PASSWORD_HINT = "至少 12 位，包含大写字母、小写字母、数字和符号。";
 
 const groups = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "!@#$%^&*-_"] as const;
 
-export function isStrongPassword(password: string): boolean {
-  return password.length >= 12 && [/[A-Z]/, /[a-z]/, /\d/, /[^A-Za-z0-9]/].every((rule) => rule.test(password));
-}
+export const passwordRules = [
+  { text: "至少 12 位", test: (password: string) => password.length >= 12 },
+  { text: "大写字母", test: (password: string) => /[A-Z]/.test(password) },
+  { text: "小写字母", test: (password: string) => /[a-z]/.test(password) },
+  { text: "数字", test: (password: string) => /\d/.test(password) },
+  { text: "符号", test: (password: string) => /[^A-Za-z0-9]/.test(password) },
+] as const;
+
+export const isStrongPassword = (password: string) => passwordRules.every(({ test }) => test(password));
 
 function pick(alphabet: string): string {
   const limit = 256 - (256 % alphabet.length);

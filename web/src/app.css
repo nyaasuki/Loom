@@ -1,95 +1,369 @@
 @import "tailwindcss";
-@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/noto-sans-sc";
+@import "@fontsource-variable/source-serif-4";
+@import "@fontsource/noto-serif-sc/400.css";
 
 @custom-variant dark (&:where([data-theme="dark"] *, [data-theme="dark"]));
+@custom-variant calm (&:where([data-calm] *, [data-calm]));
 
+/* The names are shadcn/ui's. brand, deep and dot-* are ours. */
 :root {
-  --surface: #ffffff;
-  --panel: #eef2f8;
-  --raised: #ffffff;
-  --line: #d9e0eb;
-  --ink: #182233;
-  --muted: #56657b;
-  --indigo: #2f4ba8;
-  --indigo-ink: #ffffff;
-  --indigo-soft: #e4e9f8;
-  --madder: #b4343f;
-  --madder-soft: #fbe9ea;
-  --weld: #855b00;
-  --weld-soft: #fdf1d3;
-  --fern: #1f7350;
-  --fern-soft: #e0f3ea;
+  --background: #fbfaf6;
+  --foreground: #141413;
+  --card: #ffffff;
+  --card-foreground: #141413;
+  --popover: #ffffff;
+  --popover-foreground: #141413;
+  --primary: #141413;
+  --primary-foreground: #ffffff;
+  --secondary: #f3f1ea;
+  --secondary-foreground: #141413;
+  --muted: #f3f1ea;
+  --muted-foreground: #5f5d56;
+  --accent: #e9e6dc;
+  --accent-foreground: #141413;
+  --destructive: #d22f0e;
+  --destructive-foreground: #ffffff;
+  --destructive-soft: #fdeeea;
+  --brand: #1f3dff;
+  --brand-foreground: #ffffff;
+  --brand-soft: #eef1ff;
+  --border: #e4e1d7;
+  --input: #f3f1ea;
+  --ring: #1f3dff;
+  --faint: #c3c0b5;
+  --dot-ink: #141413;
+  --dot-blue: #1f3dff;
+  --dot-dim: #ccc9bf;
+  --dot-coral: #f0401c;
+  --dot-soft: #9eadff;
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --surface: #121826;
-  --panel: #0d121d;
-  --raised: #1a2233;
-  --line: #2a354b;
-  --ink: #e6ebf4;
-  --muted: #9aa8bf;
-  --indigo: #7c96f0;
-  --indigo-ink: #0d121d;
-  --indigo-soft: #202c4c;
-  --madder: #f0868f;
-  --madder-soft: #3a2029;
-  --weld: #e9bd5a;
-  --weld-soft: #352b17;
-  --fern: #74cda4;
-  --fern-soft: #17322a;
+  --background: #11110f;
+  --foreground: #f4f2ea;
+  --card: #262521;
+  --card-foreground: #f4f2ea;
+  --popover: #262521;
+  --popover-foreground: #f4f2ea;
+  --primary: #f4f2ea;
+  --primary-foreground: #11110f;
+  --secondary: #1c1b18;
+  --secondary-foreground: #f4f2ea;
+  --muted: #1c1b18;
+  --muted-foreground: #aaa69a;
+  --accent: #33312b;
+  --accent-foreground: #f4f2ea;
+  --destructive: #ff8266;
+  --destructive-foreground: #11110f;
+  --destructive-soft: #3a1e17;
+  --brand: #8296ff;
+  --brand-foreground: #11110f;
+  --brand-soft: #20243f;
+  --border: #33312b;
+  --input: #1c1b18;
+  --ring: #8296ff;
+  --faint: #5a574d;
+  --dot-ink: #f4f2ea;
+  --dot-blue: #7d92ff;
+  --dot-dim: #45433b;
+  --dot-coral: #ff6a48;
+  --dot-soft: #4c5cb8;
   color-scheme: dark;
 }
 
 @theme inline {
-  --color-surface: var(--surface);
-  --color-panel: var(--panel);
-  --color-raised: var(--raised);
-  --color-line: var(--line);
-  --color-ink: var(--ink);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
-  --color-indigo: var(--indigo);
-  --color-indigo-ink: var(--indigo-ink);
-  --color-indigo-soft: var(--indigo-soft);
-  --color-madder: var(--madder);
-  --color-madder-soft: var(--madder-soft);
-  --color-weld: var(--weld);
-  --color-weld-soft: var(--weld-soft);
-  --color-fern: var(--fern);
-  --color-fern-soft: var(--fern-soft);
-  --font-sans: "Figtree Variable", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-soft: var(--brand-soft);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-faint: var(--faint);
+  --font-sans: "Geist Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Source Serif 4 Variable", "Noto Serif SC", "Songti SC", SimSun, serif;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@theme {
+  --ease-spring: linear(
+    0,
+    0.009,
+    0.035 2.1%,
+    0.141,
+    0.281 6.7%,
+    0.723 12.9%,
+    0.938 16.7%,
+    1.017,
+    1.077,
+    1.121,
+    1.149 24.3%,
+    1.159,
+    1.163,
+    1.161,
+    1.154 29.9%,
+    1.129 32.8%,
+    1.051 39.6%,
+    1.017 43.1%,
+    0.991,
+    0.977 51%,
+    0.974 53.8%,
+    0.975 57.1%,
+    0.997 69.8%,
+    1.003 76.9%,
+    1
+  );
 }
 
 @layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
   body {
-    @apply bg-surface text-ink text-sm antialiased;
+    @apply bg-background text-foreground text-base antialiased;
     font-variant-numeric: tabular-nums;
+    overflow-x: clip;
   }
   button:not(:disabled),
-  select,
+  [role="option"],
   summary {
     cursor: pointer;
   }
   :focus-visible {
-    outline: 2px solid var(--indigo);
-    outline-offset: 2px;
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
   }
-  dialog {
-    margin: auto;
-  }
-  dialog::backdrop {
-    background: rgb(13 18 29 / 0.45);
+  ::selection {
+    background: var(--brand);
+    color: var(--brand-foreground);
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  dialog[open] {
-    animation: open 140ms ease-out;
+@layer components {
+  .glyph {
+    display: inline-block;
+    flex: none;
+    overflow: visible;
   }
-  @keyframes open {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
+  .glyph circle {
+    fill: currentColor;
+    opacity: 0.35;
+    transform: scale(0.3);
+    transform-box: fill-box;
+    transform-origin: center;
+    transition:
+      transform 320ms var(--ease-out),
+      opacity 320ms;
+  }
+  .glyph circle[data-lit="true"] {
+    opacity: 1;
+    transform: none;
+  }
+  .glyph.turning circle {
+    transition-duration: 90ms;
+    transition-delay: 0s !important;
+  }
+
+  /* A short row of dots that runs from left to right, for work in progress and under names that can be edited. */
+  .dotted {
+    --dot: var(--brand);
+    background: radial-gradient(circle, var(--dot) 1.6px, transparent 2px) 0 50% / 7px 5px repeat-x;
+  }
+  .dotted-run {
+    animation: dotted 500ms linear infinite;
+  }
+
+  /* A range input whose track is a string of dots. */
+  .string {
+    --at: 50%;
+    appearance: none;
+    height: 34px;
+    width: 100%;
+    background: none;
+    cursor: grab;
+  }
+  .string::-webkit-slider-runnable-track {
+    height: 34px;
+    background: linear-gradient(90deg, var(--brand) var(--at), var(--faint) 0);
+    mask: radial-gradient(circle, #000 2.3px, transparent 2.8px) 0 50% / 9px 34px repeat-x;
+  }
+  .string::-moz-range-track {
+    height: 34px;
+    background: linear-gradient(90deg, var(--brand) var(--at), var(--faint) 0);
+    mask: radial-gradient(circle, #000 2.3px, transparent 2.8px) 0 50% / 9px 34px repeat-x;
+  }
+}
+
+@keyframes dotted {
+  to {
+    background-position: 7px 50%;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+}
+@keyframes sheet-in {
+  from {
+    translate: 110% 0;
+    rotate: 4deg;
+  }
+}
+@keyframes sheet-out {
+  to {
+    translate: 110% 0;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    scale: 0.96 0.7;
+  }
+}
+@keyframes menu-out {
+  to {
+    opacity: 0;
+    scale: 0.97 0.86;
+  }
+}
+@keyframes tag {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+  14%,
+  80% {
+    opacity: 1;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes shake {
+  20% {
+    translate: -7px 0;
+  }
+  45% {
+    translate: 6px 0;
+  }
+  70% {
+    translate: -4px 0;
+  }
+  88% {
+    translate: 2px 0;
+  }
+}
+
+@utility rise {
+  animation: rise 650ms var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@utility gutter {
+  padding-inline: max(20px, calc((100vw - 1200px) / 2));
+}
+
+[data-calm] *,
+[data-calm] *::before,
+[data-calm] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Markdown in answers, announcements and the access guide. */
+.prose {
+  overflow-wrap: anywhere;
+  > div > * + *,
+  > * + *,
+  li + li {
+    margin-top: 0.6em;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-size: 1.1em;
+    font-weight: 650;
+  }
+  ul,
+  ol {
+    padding-left: 1.4em;
+  }
+  ul {
+    list-style: disc;
+  }
+  ol {
+    list-style: decimal;
+  }
+  li::marker {
+    color: var(--brand);
+  }
+  a {
+    color: var(--brand);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  code {
+    border-radius: 8px;
+    background: var(--secondary);
+    padding: 0.1em 0.4em;
+    font-size: 0.92em;
+  }
+  pre {
+    overflow-x: auto;
+    border-radius: 18px;
+    background: var(--secondary);
+    padding: 14px 18px;
+  }
+  pre code {
+    background: none;
+    padding: 0;
+  }
+  blockquote {
+    color: var(--muted-foreground);
+    font-family: var(--font-serif);
+  }
+  table {
+    display: block;
+    overflow-x: auto;
+  }
+  th,
+  td {
+    border-top: 1px solid var(--border);
+    padding: 0.4em 1em 0.4em 0;
+    text-align: left;
   }
 }

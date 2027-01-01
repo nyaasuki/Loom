@@ -4,7 +4,8 @@ import { z } from "zod";
 import { errorMessage, stream, translate } from "./api.ts";
 import { csv } from "./csv.ts";
 import { daysIn, lastDays, money, perMillion } from "./format.ts";
-import { move, sharedTags, tagOrder, without, words } from "./groups.ts";
+import { deviceName } from "./device.ts";
+import { covers, lanesOf, move, sharedTags, tagOrder, withLane, without, words } from "./groups.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
 import { parseSession } from "./session.ts";
 
@@ -100,6 +101,40 @@ test("a tag orders its own groups and leaves the others in the general order", (
     groups: ["a"],
     tags: { gpt: ["a"] },
   });
+});
+
+test("a key has one line for everything and one for each shared tag", () => {
+  const groups = [
+    { id: "a", tags: ["claude"], automatic: true },
+    { id: "b", tags: ["claude"], automatic: false },
+    { id: "c", tags: ["gpt"], automatic: true },
+  ];
+  assert.deepEqual(lanesOf(null, groups), [{ tag: null, ids: ["a", "c"] }]);
+  const choice = { groups: ["a", "b", "c"], tags: { claude: ["b"] } };
+  assert.deepEqual(lanesOf(choice, groups), [
+    { tag: null, ids: ["a", "b", "c"] },
+    { tag: "claude", ids: ["b", "a"] },
+  ]);
+  assert.deepEqual(withLane(choice, { tag: null, ids: ["c", "a"] }), { groups: ["c", "a"], tags: {} });
+  assert.deepEqual(withLane(choice, { tag: "claude", ids: ["a", "b"] }), {
+    groups: ["a", "b", "c"],
+    tags: { claude: ["a", "b"] },
+  });
+  assert.deepEqual(withLane(null, { tag: null, ids: ["b"] }), { groups: ["b"], tags: {} });
+  assert.ok(covers(["claude"], "Claude-Opus-5"));
+  assert.ok(!covers(["claude"], "gpt-5"));
+});
+
+test("devices are named by browser and system", () => {
+  assert.equal(
+    deviceName("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36 Edg/140.0"),
+    "Windows 电脑上的 Edge",
+  );
+  assert.equal(
+    deviceName("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605 Version/19.0 Safari/604.1"),
+    "iPhone 上的 Safari",
+  );
+  assert.equal(deviceName("curl/8.0"), "curl/8.0");
 });
 
 test("moving and splitting lists", () => {

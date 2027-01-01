@@ -58,3 +58,31 @@ export function daysIn(range: Range): string[] {
     dayKey(new Date(range.from.getFullYear(), range.from.getMonth(), range.from.getDate() + index)),
   );
 }
+
+const timeOfDay = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+const shortDate = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+/** The time of day, with the date in front when it was not today. */
+export function clock(value: string, now = new Date()): string {
+  const at = new Date(value);
+  return dayKey(at) === dayKey(now) ? timeOfDay.format(at) : shortDate.format(at);
+}
+
+/** The day alone, for things that hold for longer than a day. */
+export const dayOf = (value: string) => monthDay(dayKey(new Date(value)));
+
+export const monthDay = (key: string) => `${Number(key.slice(5, 7))} 月 ${Number(key.slice(8, 10))} 日`;
+
+/** Names in Latin letters get a space before them in Chinese text. */
+export const spaced = (name: string) => (/^[\w(]/.test(name) ? ` ${name}` : name);

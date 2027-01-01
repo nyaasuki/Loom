@@ -40,3 +40,27 @@ export const words = (text: string): string[] => [
       .filter(Boolean),
   ),
 ];
+
+/** One order of groups. tag is null for the order that holds when no tag has its own. */
+export type Lane = { tag: string | null; ids: readonly string[] };
+
+/** Every order a key has: the general one first, then one for each tag that two or more of its groups share. */
+export function lanesOf(choice: GroupChoice | null, groups: readonly (Tagged & { automatic: boolean })[]): Lane[] {
+  if (!choice) return [{ tag: null, ids: groups.filter((group) => group.automatic).map((group) => group.id) }];
+  return [
+    { tag: null, ids: choice.groups },
+    ...sharedTags(choice, groups).map((tag) => ({ tag, ids: tagOrder(choice, tag, groups) })),
+  ];
+}
+
+/** Puts a new order into one lane. A general order that loses a group loses it under every tag too. */
+export function withLane(choice: GroupChoice | null, { tag, ids }: Lane): GroupChoice {
+  const before = choice ?? { groups: [], tags: {} };
+  if (tag !== null) return { ...before, tags: { ...before.tags, [tag]: ids } };
+  const gone = before.groups.filter((id) => !ids.includes(id));
+  return { ...gone.reduce<GroupChoice>(without, before), groups: ids };
+}
+
+/** Loom finds a model's tags by these words in its name. */
+export const covers = (keywords: readonly string[], model: string) =>
+  keywords.some((word) => model.toLowerCase().includes(word.toLowerCase()));
