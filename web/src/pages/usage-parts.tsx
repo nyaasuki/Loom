@@ -1,9 +1,11 @@
 /** Spend and request views shared by both consoles. */
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useDeferredValue, useMemo, useState } from "react";
+import { translate } from "@/lib/api";
 import { type Activity, type Channel, type LogRow, queries } from "@/lib/data";
 import { count, lastDays, money, type Range, userLabel, when } from "@/lib/format";
 import { useModelNames } from "./pickers";
+import { Trail, TrailSummary } from "./route-parts";
 import { Badge, Button, Input, Notice, Section, Segmented, Select } from "@/ui/basics";
 import { Dialog } from "@/ui/dialog";
 import { SpendChart } from "@/ui/spend-chart";
@@ -89,24 +91,12 @@ const failed = (row: LogRow) => (row.status ?? row.metadata?.status) === "failur
 
 const chargeOf = (row: LogRow) => row.metadata?.spend_logs_metadata?.loom_charge;
 
+const trailOf = (row: LogRow) => row.metadata?.spend_logs_metadata?.loom_trail ?? [];
+
 const logColumns: readonly Column<LogRow>[] = [
   { title: "时间", cell: (row) => <span className="whitespace-nowrap">{when(row.startTime)}</span> },
   { title: "模型", cell: (row) => row.model_group || row.model || "未知模型" },
   { title: "密钥", cell: (row) => row.metadata?.user_api_key_alias ?? "未命名" },
-  {
-    title: "分组",
-    cell: (row) => {
-      const charge = chargeOf(row);
-      return charge ? (
-        <span className="inline-flex flex-wrap items-center gap-2">
-          {charge.name}（{charge.ratio} 倍）
-          {charge.left.length > 0 ? <Badge tone="warn">换过分组</Badge> : null}
-        </span>
-      ) : (
-        "无"
-      );
-    },
-  },
   { title: "状态", cell: (row) => (failed(row) ? <Badge tone="bad">失败</Badge> : <Badge tone="good">成功</Badge>) },
   { title: "输入", numeric: true, cell: (row) => count(row.prompt_tokens) },
   { title: "输出", numeric: true, cell: (row) => count(row.completion_tokens) },
@@ -118,6 +108,11 @@ const logColumns: readonly Column<LogRow>[] = [
   },
   { title: "花费", numeric: true, cell: (row) => money(row.spend) },
 ];
+
+const groupColumn = (all: boolean): Column<LogRow> => ({
+  title: "分组",
+  cell: (row) => <TrailSummary steps={trailOf(row)} ratio={chargeOf(row)?.ratio} all={all} />,
+});
 
 const userColumn: Column<LogRow> = {
   title: "用户",
@@ -142,10 +137,12 @@ function priceParts(row: LogRow): string | null {
 
 function RequestDetail({
   row,
+  all,
   channels,
   onClose,
 }: {
   row: LogRow;
+  all: boolean;
   channels: readonly Channel[] | undefined;
   onClose: () => void;
 }) {
@@ -161,12 +158,6 @@ function RequestDetail({
     ["渠道", channel?.name ?? null],
     ["供应商模型", row.model],
     ["分组", charge ? `${charge.name}，价格 ${charge.ratio} 倍` : null],
-    [
-      "切换",
-      charge && charge.attempts > 1
-        ? `${charge.left.length > 0 ? `${charge.left.join("、")}失败后换过来，` : ""}第 ${charge.attempts} 次尝试成功`
-        : null,
-    ],
     ["Tokens", `输入 ${count(row.prompt_tokens)}，输出 ${count(row.completion_tokens)}`],
     ["花费", money(row.spend)],
     ["计费", priceParts(row)],
@@ -183,12 +174,18 @@ function RequestDetail({
           ) : null,
         )}
       </dl>
+      {trailOf(row).length > 0 ? (
+        <div className="mt-4 flex flex-col gap-2">
+          <h3 className="font-medium">请求走向</h3>
+          <Trail steps={trailOf(row)} asked={row.model_group} channels={channels} all={all} />
+        </div>
+      ) : null}
       {failed(row) ? (
         <div className="mt-4">
           <Notice tone="bad">
             <p className="font-medium">失败原因{failure?.error_code ? `（${failure.error_code}）` : ""}</p>
             <p className="mt-1 max-h-48 overflow-y-auto break-words">
-              {failure?.error_message || "代理没有记录原因。"}
+              {(all ? failure?.error_message : translate(failure?.error_message ?? "")) || "代理没有记录原因。"}
             </p>
           </Notice>
         </div>
@@ -214,7 +211,11 @@ export function RequestLog({ scope, userId }: { scope: "mine" | "all"; userId?: 
   const keyAlias = useDeferredValue(alias.trim());
   const range: Range = useMemo(() => lastDays(Number(span)), [span]);
   const columns = [
-    ...(all ? [...logColumns.slice(0, 1), userColumn, ...logColumns.slice(1)] : logColumns),
+    ...logColumns.slice(0, 1),
+    ...(all ? [userColumn] : []),
+    ...logColumns.slice(1, 3),
+    groupColumn(all),
+    ...logColumns.slice(3),
     {
       title: "操作",
       numeric: true,
@@ -262,7 +263,7 @@ export function RequestLog({ scope, userId }: { scope: "mine" | "all"; userId?: 
         columns={columns}
         empty="没有符合条件的请求。"
       />
-      {open ? <RequestDetail row={open} channels={channels} onClose={() => setOpen(null)} /> : null}
+      {open ? <RequestDetail all={all} row={open} channels={channels} onClose={() => setOpen(null)} /> : null}
     </div>
   );
 }

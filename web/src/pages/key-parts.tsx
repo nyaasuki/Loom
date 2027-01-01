@@ -6,6 +6,7 @@ import { Badge, Button, Field, Select, TextField } from "@/ui/basics";
 import { CopyField, Dialog, FormDialog } from "@/ui/dialog";
 import type { Column } from "@/ui/table";
 import { GroupChoiceField, isEmptyChoice } from "./group-parts";
+import { KeyRoute } from "./route-parts";
 import {
   asLimit,
   isIncomplete,
@@ -208,14 +209,12 @@ export const keyName: Column<Key> = {
   ),
 };
 
-export const keyDetails: readonly Column<Key>[] = [
+/** all is for administrators, who see every group. */
+export const keyDetails = (all: boolean): readonly Column<Key>[] => [
   { title: "状态", cell: (item) => <KeyStatus item={item} /> },
   {
     title: "调用分组",
-    cell: (item) => {
-      const chosen = item.metadata?.loom_groups?.groups;
-      return chosen ? `${chosen.length} 个分组` : "自动";
-    },
+    cell: (item) => <KeyRoute item={item} all={all} />,
   },
   {
     title: "可用模型",

@@ -4,6 +4,7 @@ import { actions, type Group, queries, type Tag } from "@/lib/data";
 import { move, words } from "@/lib/groups.ts";
 import { Badge, Button, Notice, Page, Section, TextField } from "@/ui/basics";
 import { FormDialog } from "@/ui/dialog";
+import { Icon, IconField } from "@/ui/icon";
 import { LoadError, Table } from "@/ui/table";
 import { useToast } from "@/ui/toast";
 import { ratioText, Tags } from "../group-parts";
@@ -53,6 +54,7 @@ export function Groups() {
               cell: (group) => (
                 <div>
                   <span className="inline-flex flex-wrap items-center gap-2 font-medium">
+                    <Icon icon={group.icon} name={group.name} />
                     {group.name}
                     <Tags tags={group.tags} />
                   </span>
@@ -178,6 +180,7 @@ const switches = [
 
 function EditGroup({ group, onClose }: { group?: Group; onClose: () => void }) {
   const [name, setName] = useState(group?.name ?? "");
+  const [icon, setIcon] = useState(group?.icon ?? "");
   const [note, setNote] = useState(group?.note ?? "");
   const [ratio, setRatio] = useState(String(group?.ratio ?? 1));
   const [tags, setTags] = useState(group?.tags.join("，") ?? "");
@@ -191,6 +194,7 @@ function EditGroup({ group, onClose }: { group?: Group; onClose: () => void }) {
   const save = () => {
     const form = {
       name: name.trim(),
+      icon: icon.trim(),
       note: note.trim(),
       ratio: Number(ratio),
       channels: [...channels],
@@ -209,12 +213,13 @@ function EditGroup({ group, onClose }: { group?: Group; onClose: () => void }) {
     >
       <TextField
         label="名称"
-        hint="用户能看到这个名称，请不要写渠道信息。"
+        hint="用户能看到名称和图标，由你决定要不要写供应商。"
         required
         maxLength={60}
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
+      <IconField value={icon} name={name || "分组"} onChange={setIcon} />
       <TextField
         label="说明（可选）"
         hint="用户选择分组时能看到。"

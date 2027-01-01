@@ -8,7 +8,7 @@ Loom is a self-hosted AI gateway: our console and balance system on top of LiteL
 - Prefer an existing LiteLLM endpoint over a new one. Add a `/loom/api` route only for what LiteLLM does not offer.
 - Balance is LiteLLM's own user budget. Never keep a second copy of it. Changes go through `balance.change_balance` or `redeem.redeem`, which write the ledger row in the same SQL statement.
 - Show users `/loom/api/me/models`, never `/model_group/info`: LiteLLM's own list leaves out the markup and the group ratio they pay.
-- Channels are for administrators. Nothing a user can read may name a channel, provider, address or deployment: send their logs and usage through `usage.py`, and extend `privacy.py` when LiteLLM adds a route or header that tells.
+- Channels are for administrators. Nothing a user can read may name a channel, provider, address or deployment: send their logs and usage through `usage.py`, and extend `privacy.py` when LiteLLM adds a route or header that tells. What users read about a failed request comes from `failures.py`, with its Chinese wording in `web/src/lib/failures.ts`.
 - Only `routing.py` decides which group and channel serve a request and what the group charges. Groups are checked there on every request, so a page that hides one is never the only guard.
 - `keys.change_own_key` acts with the master key for a signed-in user. Keep its field list closed, and its ownership check in place.
 - `/loom/api/registration` and `/loom/api/register` are the only routes open to visitors. Registration acts with the master key, so never pass on a field the visitor chose beyond email, password and code.

@@ -73,6 +73,7 @@ export type GroupChoice = { groups: readonly string[]; tags: Readonly<Record<str
 const groupSchema = z.object({
   id: z.string(),
   name: z.string(),
+  icon: z.string(),
   note: z.string(),
   ratio: z.number(),
   tags: z.array(z.string()),
@@ -113,6 +114,19 @@ const activitySchema = z.object({
 });
 export type Activity = z.output<typeof activitySchema>;
 
+/** One stop on a request's way. group is null outside any channel. Only administrators get the deployment. */
+const stepSchema = z.object({
+  model: z.string(),
+  group: text,
+  name: text,
+  result: z.enum(["answered", "failed", "skipped"]),
+  deployment: text,
+  kind: text,
+  code: num,
+  seconds: num,
+});
+export type Step = z.output<typeof stepSchema>;
+
 const logsSchema = z.object({
   total: z.number(),
   data: z.array(
@@ -144,11 +158,9 @@ const logsSchema = z.object({
                   group: z.string(),
                   name: z.string(),
                   ratio: z.number(),
-                  attempts: z.number(),
-                  /** Names of groups that failed before this one answered. */
-                  left: z.array(z.string()),
                 })
                 .nullish(),
+              loom_trail: z.array(stepSchema).nullish(),
             })
             .nullish()
             .catch(null),

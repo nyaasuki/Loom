@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { translateFailure } from "./failures.ts";
 import { currentSession, forgetSession } from "./session.ts";
 
 export class ApiError extends Error {
@@ -49,7 +50,6 @@ const translations: readonly (readonly [RegExp, string])[] = [
   [/^This password appears in known data breaches/, "这个密码在已知的泄露数据里出现过，请换一个。"],
   [/Current password is incorrect/i, "当前密码不正确。"],
   [/max_budget .* cannot exceed the caller's own max_budget/, "密钥的花费上限不能超过你的累计额度。"],
-  [/^No deployments available for selected model/, "所选分组现在没有可用的渠道，请稍后再试，或者换一个分组。"],
   [/^None of your groups offers this model/, "所选分组不提供这个模型，请换一个分组。"],
   [/^You cannot use some of these groups/, "有些分组不允许你使用，请重新选择。"],
   [/^Another group has this name/, "已经有同名的分组，请换一个名称。"],
@@ -59,7 +59,8 @@ const translations: readonly (readonly [RegExp, string])[] = [
 ];
 
 /** Falls back to the server's own words, which are more useful than a generic Chinese message. */
-export const translate = (message: string) => translations.find(([known]) => known.test(message))?.[1] ?? message;
+export const translate = (message: string) =>
+  translateFailure(message) ?? translations.find(([known]) => known.test(message))?.[1] ?? message;
 
 async function send(path: string, options: Options): Promise<Response> {
   const query = Object.entries(options.query ?? {}).filter(([, value]) => value !== undefined && value !== "");

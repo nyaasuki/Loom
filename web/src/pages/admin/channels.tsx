@@ -2,9 +2,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { actions, type Channel, queries } from "@/lib/data";
 import { count } from "@/lib/format";
-import { smallIcon } from "@/lib/icon.ts";
-import { Badge, Button, Field, Input, Notice, Page, TextField } from "@/ui/basics";
+import { Badge, Button, Field, Notice, Page, TextField } from "@/ui/basics";
 import { Dialog, FormDialog } from "@/ui/dialog";
+import { Icon, IconField } from "@/ui/icon";
 import { LoadError, Table } from "@/ui/table";
 import { useToast } from "@/ui/toast";
 import { asLimit, limitText } from "../pickers";
@@ -41,7 +41,7 @@ export function Channels() {
               title: "渠道",
               cell: (channel) => (
                 <div className="flex items-center gap-3">
-                  <ChannelIcon icon={channel.icon} name={channel.name} />
+                  <Icon icon={channel.icon} name={channel.name} />
                   <div>
                     <div className="font-medium">{channel.name}</div>
                     <div className="text-muted text-[13px]">{channel.provider}</div>
@@ -110,14 +110,6 @@ export function Channels() {
   );
 }
 
-function ChannelIcon({ icon, name }: { icon: string; name: string }) {
-  return (
-    <span className="bg-panel grid size-8 shrink-0 place-items-center overflow-hidden rounded-md font-medium">
-      {icon.startsWith("data:") ? <img src={icon} alt="" className="size-full object-contain" /> : icon || name[0]}
-    </span>
-  );
-}
-
 function EnableButton({ channel }: { channel: Channel }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -148,7 +140,6 @@ const common = ["openai", "anthropic", "gemini", "azure", "bedrock", "deepseek",
 function EditChannel({ channel, onClose }: { channel?: Channel; onClose: () => void }) {
   const [name, setName] = useState(channel?.name ?? "");
   const [icon, setIcon] = useState(channel?.icon ?? "");
-  const [iconProblem, setIconProblem] = useState<string | null>(null);
   const [provider, setProvider] = useState(channel?.provider ?? "openai");
   const [key, setKey] = useState("");
   const [address, setAddress] = useState(channel?.address ?? "");
@@ -160,7 +151,6 @@ function EditChannel({ channel, onClose }: { channel?: Channel; onClose: () => v
     timeout: limitText(channel?.rules.timeout ?? null),
     cooldown: limitText(channel?.rules.cooldown ?? null),
   }));
-  const picture = icon.startsWith("data:");
   const save = () => {
     const form = {
       name: name.trim(),
@@ -189,43 +179,7 @@ function EditChannel({ channel, onClose }: { channel?: Channel; onClose: () => v
       onClose={onClose}
     >
       <TextField label="名称" required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
-      <Field label="图标" hint="填一两个字或表情，也可以上传图片。">
-        {(id) => (
-          <div className="flex items-center gap-2">
-            <ChannelIcon icon={icon} name={name || "渠"} />
-            {picture ? (
-              <Button onClick={() => setIcon("")}>移除图片</Button>
-            ) : (
-              <>
-                <Input
-                  id={id}
-                  className="max-w-24"
-                  maxLength={4}
-                  value={icon}
-                  onChange={(event) => setIcon(event.target.value)}
-                />
-                <input
-                  type="file"
-                  aria-label="上传图标"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="min-w-0 flex-1 text-[13px]"
-                  onChange={async (event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    try {
-                      setIcon(await smallIcon(file));
-                      setIconProblem(null);
-                    } catch (error) {
-                      setIconProblem(error instanceof Error ? error.message : String(error));
-                    }
-                  }}
-                />
-              </>
-            )}
-          </div>
-        )}
-      </Field>
-      {iconProblem ? <Notice tone="bad">{iconProblem}</Notice> : null}
+      <IconField value={icon} name={name || "渠道"} onChange={setIcon} />
       {channel ? null : (
         <>
           <TextField

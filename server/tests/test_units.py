@@ -1,15 +1,19 @@
+import base64
 from decimal import Decimal
 
+import litellm
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from loom_server import failures
 from loom_server.balance import BalanceChange, balance_of, signed_amount
 from loom_server.channels import ChannelForm, Rules
 from loom_server.migrate import libpq_url
 from loom_server.pricing import configured_model, offered_models, price_rows
+from loom_server.privacy import _reword, opaque_ids
 from loom_server.routing import Channel, Group, Plan
-from loom_server.upstream import Asked, Candidate
+from loom_server.upstream import Asked, Attempt, Candidate, Served
 
 
 def test_balance_is_credit_minus_spend() -> None:
@@ -64,10 +68,12 @@ def test_an_emptied_rule_is_removed_from_the_models() -> None:
 
 
 @pytest.mark.parametrize(
-    "icon", ["<svg onload=alert(1)>", "data:image/svg+xml;base64,PHN2Zz4=", "https://example.com/a.png"]
+    "icon",
+    ["<svg onload=alert(1)>", "data:image/svg+xml;base64,PHN2Zz4=", "https://example.com/a.png", "brand:../../secrets"],
 )
 def test_icons_are_letters_or_plain_images(icon: str) -> None:
     ChannelForm(name="c", icon="🚀")
+    ChannelForm(name="c", icon="brand:siliconcloud")
     ChannelForm(name="c", icon="data:image/png;base64,iVBORw0KGgo=")
     with pytest.raises(ValidationError):
         ChannelForm(name="c", icon=icon)
@@ -132,6 +138,76 @@ def test_the_best_channel_of_the_best_group_answers_and_sets_the_price(
     channels = {candidate.channel for candidate in DEPLOYMENTS if candidate.id in picked}
     charges = {charge.ratio if (charge := PLAN.charge(request_from, model, c)) else None for c in channels}
     assert charges == ({ratio} if chosen else set())
+
+
+def failed(channel: str, model: str = "gpt-5") -> Attempt:
+    return Attempt(f"{channel}1", model, channel, "RateLimitError", 429, 0.1)
+
+
+@pytest.mark.parametrize(
+    ("request_from", "attempts", "answered", "steps"),
+    [
+        (auto(), (), "a", "cheap:answered"),
+        (auto(), (failed("a"), failed("b")), "c", "cheap:failed cheap:failed stable:answered"),
+        (auto(), (failed("a"),), None, "cheap:failed stable:skipped"),
+        (asked("stable", "cheap"), (), "b", "stable:answered"),
+        (asked("stable", "cheap"), (), "a", "stable:skipped cheap:answered"),
+        (asked("stable"), (failed("a", "other"), failed("c", "other")), "b", "stable:failed stable:answered"),
+    ],
+)
+def test_the_trail_names_every_group_in_order(
+    request_from: Asked, attempts: tuple[Attempt, ...], answered: str | None, steps: str
+) -> None:
+    served = Served(f"{answered}1", "gpt-5", answered) if answered else None
+    trail = PLAN.trail(request_from, attempts, "gpt-5", ("a", "b", "c"), served)
+    assert " ".join(f"{step.group}:{step.result}" for step in trail) == steps
+
+
+def test_the_advice_names_groups_but_no_provider() -> None:
+    class OpenAIError(litellm.RateLimitError):
+        pass
+
+    error = OpenAIError("OpenAI says no", llm_provider="openai", model="gpt-5")
+    steps = PLAN.trail(auto(), (failed("a"), failed("a")), "gpt-5", ("a", "c"), None)
+    words = failures.advice(failures.kind_of(type(error)), steps)
+    assert words == "Too many requests right now. Try again shortly. Groups: Cheap (429), Stable (not tried)"
+    assert failures.kind_of(RuntimeError) == failures.known_kind("OpenAIError") == "APIError"
+    assert failures.is_own(failures.kind_of(litellm.BudgetExceededError))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "error": {
+                "message": "secret",
+                "type": "t",
+                "param": None,
+                "code": "429",
+                "provider_specific_fields": "secret",
+            }
+        },
+        {"type": "error", "error": {"type": "t", "message": "secret"}},
+        {"type": "error", "message": "secret"},
+        {"type": "response.failed", "response": {"id": "r", "error": {"code": "c", "message": "secret"}}},
+        {"detail": "secret"},
+        {"error": "secret", "provider_specific_fields": {"x": "secret"}},
+    ],
+)
+def test_every_error_shape_is_reworded(body: dict[str, object]) -> None:
+    shown = str(_reword(body, "words"))
+    assert "secret" not in shown
+    assert "words" in shown
+
+
+def test_ids_that_hold_a_provider_are_replaced() -> None:
+    plain = base64.b64encode(b"litellm:custom_llm_provider:openai;model_id:1;response_id:x")
+    body = b'{"id": "resp_' + plain + b'", "other": "resp_abc"}'
+    shown = opaque_ids(body)
+    assert plain not in shown
+    assert shown.endswith(b'", "other": "resp_abc"}')
+    assert len(shown) == len(body)
+    assert shown == opaque_ids(body)
 
 
 def test_the_highest_ratio_a_key_can_reach_is_held_back() -> None:

@@ -9,6 +9,7 @@ from fastapi import HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from loom_server import routing, upstream
+from loom_server.icons import Icon
 from loom_server.upstream import Row
 
 GroupId = Annotated[str, Path(pattern=r"^group-[0-9a-f]{12}$")]
@@ -20,13 +21,14 @@ WITH added_tags AS (
     SELECT tag, ARRAY[tag] FROM jsonb_array_elements_text(($6::text)::jsonb) AS tag
     ON CONFLICT (name) DO NOTHING
 )
-INSERT INTO loom.channel_group (id, name, note, ratio, channels, tags, enabled, selectable, automatic, position)
+INSERT INTO loom.channel_group (id, name, note, ratio, channels, tags, enabled, selectable, automatic, icon, position)
 VALUES ($1, $2, $3, ($4::text)::numeric, ARRAY(SELECT jsonb_array_elements_text(($5::text)::jsonb)),
-        ARRAY(SELECT jsonb_array_elements_text(($6::text)::jsonb)), $7, $8, $9,
+        ARRAY(SELECT jsonb_array_elements_text(($6::text)::jsonb)), $7, $8, $9, $10,
         (SELECT COALESCE(max(position), 0) + 1 FROM loom.channel_group))
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name, note = EXCLUDED.note, ratio = EXCLUDED.ratio, channels = EXCLUDED.channels,
-    tags = EXCLUDED.tags, enabled = EXCLUDED.enabled, selectable = EXCLUDED.selectable, automatic = EXCLUDED.automatic
+    tags = EXCLUDED.tags, enabled = EXCLUDED.enabled, selectable = EXCLUDED.selectable, automatic = EXCLUDED.automatic,
+    icon = EXCLUDED.icon
 RETURNING id
 """
 _NAME_TAKEN: Final = "SELECT 1 AS found FROM loom.channel_group WHERE name = $1 AND id <> $2"
@@ -62,6 +64,7 @@ class GroupForm(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     name: Name
+    icon: Icon = ""
     note: str = Field(default="", max_length=300)
     ratio: float = Field(default=1, ge=0, le=1000, allow_inf_nan=False)
     channels: tuple[str, ...] = Field(default=(), max_length=500)
@@ -102,6 +105,7 @@ async def listed() -> Row:
             {
                 "id": group.id,
                 "name": group.name,
+                "icon": group.icon,
                 "note": group.note,
                 "ratio": group.ratio,
                 "channels": sorted(group.channels),
@@ -124,6 +128,7 @@ async def offered(user_id: str) -> Row:
             {
                 "id": group.id,
                 "name": group.name,
+                "icon": group.icon,
                 "note": group.note,
                 "ratio": group.ratio,
                 "tags": group.tags,
@@ -157,6 +162,7 @@ async def save(form: GroupForm, group_id: str | None = None) -> str:
         form.enabled,
         form.selectable,
         form.automatic,
+        form.icon,
     )
     await routing.reread()
     return saved_id

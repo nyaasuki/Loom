@@ -51,6 +51,7 @@ export function GroupChoiceField({
     return {
       id,
       name: group.name,
+      icon: group.icon,
       detail: (
         <span className="text-muted inline-flex flex-wrap items-center gap-2 text-[13px]">
           价格 {ratioText(group.ratio)}
@@ -59,7 +60,7 @@ export function GroupChoiceField({
       ),
     };
   };
-  const plain = (id: string): OrderedItem => ({ id, name: item(id).name });
+  const plain = (id: string): OrderedItem => ({ id, name: item(id).name, icon: item(id).icon });
   const others = groups.filter((group) => !value?.groups.includes(group.id));
   return (
     <fieldset className="flex flex-col gap-2">

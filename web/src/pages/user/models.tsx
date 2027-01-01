@@ -3,6 +3,7 @@ import { useState } from "react";
 import { type Offer, type OfferedModel, queries } from "@/lib/data";
 import { count, money, perMillion } from "@/lib/format";
 import { Input, Page } from "@/ui/basics";
+import { Icon } from "@/ui/icon";
 import { type Column, LoadError, Table } from "@/ui/table";
 import { ratioText, Tags } from "../group-parts";
 
@@ -24,6 +25,7 @@ export function UserModels() {
       if (!group) return offer.group === null ? <span className="text-muted">不分组</span> : null;
       return (
         <span className="inline-flex flex-wrap items-center gap-2">
+          <Icon small icon={group.icon} name={group.name} />
           {group.name}（{ratioText(group.ratio)}）
           <Tags tags={group.tags} />
         </span>

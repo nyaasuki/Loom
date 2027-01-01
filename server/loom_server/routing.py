@@ -15,14 +15,14 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from loom_server import upstream
-from loom_server.upstream import Asked, Candidate, Charge
+from loom_server.upstream import Asked, Attempt, Candidate, Charge, Served, Step
 
 # Every worker rereads the tables after this long, so a change reaches all of them within it.
 _FRESH_SECONDS: Final = 5.0
 _refreshing: Final = asyncio.Lock()
 
 _READ_GROUPS: Final = """
-SELECT id, name, note, ratio::float8 AS ratio, enabled, selectable, automatic,
+SELECT id, name, icon, note, ratio::float8 AS ratio, enabled, selectable, automatic,
        to_jsonb(channels)::text AS channels, to_jsonb(tags)::text AS tags
 FROM loom.channel_group ORDER BY position, created_at, id
 """
@@ -55,6 +55,7 @@ class Group:
     enabled: bool = True
     selectable: bool = True
     automatic: bool = False
+    icon: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +127,53 @@ class Plan:
         except LookupError:
             return None
         return None if group is None else Charge(group=group.id, name=group.name, ratio=group.ratio)
+
+    def trail(
+        self,
+        asked: Asked,
+        attempts: Sequence[Attempt],
+        model: str,
+        channels: Sequence[str | None],
+        answered: Served | None,
+    ) -> tuple[Step, ...]:
+        """Every stop so far, in order. channels are those that offer the model asked for last.
+
+        A group of theirs that nothing was sent to was paused or at its limit when its turn came.
+        """
+
+        def failed(attempt: Attempt, group: Group | None) -> Step:
+            return Step(
+                attempt.model,
+                group.id if group else None,
+                group.name if group else None,
+                "failed",
+                attempt.deployment,
+                attempt.kind,
+                attempt.code,
+                attempt.seconds,
+            )
+
+        stops: Final = tuple((a, self._group(asked, a.model, a.channel)) for a in attempts)
+        steps: list[Step] = [failed(a, found[0]) for a, found in stops if found and a.model != model]
+        answering: Final = self._group(asked, model, answered.channel) if answered else None
+        for group in self.order(asked, model):
+            if all(self._group(asked, model, channel) != (group,) for channel in channels):
+                continue
+            name: Final = (group.id, group.name) if group else (None, None)
+            failures = tuple(failed(a, group) for a, found in stops if found == (group,) and a.model == model)
+            steps.extend(failures)
+            if answered and answering == (group,):
+                return (*steps, Step(model, *name, "answered", answered.deployment))
+            if not failures:
+                steps.append(Step(model, *name, "skipped"))
+        return tuple(steps)
+
+    def _group(self, asked: Asked, model: str, channel: str | None) -> tuple[Group | None] | None:
+        """Wrapped, because None is also an answer: a model outside any channel."""
+        try:
+            return (self.group_for(asked, model, channel),)
+        except LookupError:
+            return None
 
     def highest_ratio(self, asked: Asked) -> float:
         """For holding back enough balance before anyone knows which group will answer."""
@@ -203,6 +251,16 @@ async def permits(asked: Asked, model: str, channel: str | None) -> bool:
 def charge(asked: Asked, model: str, channel: str | None) -> Charge | None:
     """Costs are computed outside the event loop too, so this uses what routing read moments ago."""
     return _latest.charge(asked, model, channel)
+
+
+def trail(
+    asked: Asked,
+    attempts: Sequence[Attempt],
+    model: str,
+    channels: Sequence[str | None],
+    answered: Served | None,
+) -> tuple[Step, ...]:
+    return _latest.trail(asked, attempts, model, channels, answered)
 
 
 def highest_ratio(asked: Asked) -> float:

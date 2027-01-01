@@ -31,7 +31,7 @@ export function UserKeys() {
         empty="还没有密钥。创建一个，就可以开始调用模型。"
         columns={[
           keyName,
-          ...keyDetails,
+          ...keyDetails(false),
           {
             title: "操作",
             numeric: true,

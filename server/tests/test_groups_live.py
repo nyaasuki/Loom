@@ -127,6 +127,38 @@ def test_users_see_groups_but_not_channels(proxy: Proxy, shop: Shop, new_user: N
         assert not [text for text in shown if secret in text]
 
 
+def test_users_see_which_groups_failed_but_not_why(proxy: Proxy, shop: Shop, new_user: NewUser) -> None:
+    user_id = new_user(None)
+    down, up = shop.channel(DOWN), shop.channel("up")
+    first, second = shop.group(1, down, icon="brand:azure"), shop.group(2, up, icon="二")
+    with proxy.as_key(shop.key(user_id, first, second)) as user:
+        icons = {group["id"]: group["icon"] for group in user.get("/loom/api/me/groups").json()["items"]}
+        assert (icons[first], icons[second]) == ("brand:azure", "二")
+    assert shop.answer(shop.key(user_id, first, second)) == "up"
+    refused = shop.ask(shop.key(user_id, first))
+    assert refused.status_code == 500
+    assert "litellm" not in refused.text.lower()
+    assert "Groups: loom-test-" in refused.json()["error"]["message"]
+
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    span = {"start_date": f"{today}T00:00:00Z", "end_date": f"{today}T23:59:59Z"}
+    with proxy.as_key(shop.key(user_id, first)) as user:
+        deadline = time.time() + 30
+        while (logs := user.get("/loom/api/me/logs", params=span).raise_for_status().json())["total"] < 2:
+            assert time.time() < deadline, "the requests never reached the log"
+            time.sleep(1)
+    trails = {row["status"]: row["metadata"]["spend_logs_metadata"]["loom_trail"] for row in logs["data"]}
+    assert [(step["group"], step["result"]) for step in trails["success"]] == [(first, "failed"), (second, "answered")]
+    assert {(step["group"], step["code"]) for step in trails["failure"]} == {(first, 500)}
+    for secret in (down, up, "secret-", "litellm.", shop.served_by(down)["id"], "deployment"):
+        assert secret not in str(logs)
+
+    span = {"start_date": f"{today} 00:00:00", "end_date": f"{today} 23:59:59", "user_id": user_id}
+    rows = proxy.admin.get("/spend/logs/v2", params=span).raise_for_status().json()["data"]
+    answered = next(row for row in rows if row["status"] == "success")["metadata"]["spend_logs_metadata"]["loom_trail"]
+    assert [step["deployment"] for step in answered] == [shop.served_by(c)["id"] for c in (down, up)]
+
+
 def test_a_closed_group_is_refused_everywhere(proxy: Proxy, shop: Shop, new_user: NewUser) -> None:
     channel = shop.channel("up")
     closed, free = shop.group(1, channel, selectable=False), shop.group(1, channel)

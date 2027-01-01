@@ -176,12 +176,13 @@ async function useGroups(admin, user) {
   for (const [channel, answer] of channels) {
     await admin.getByRole("button", { name: "添加渠道" }).click();
     await admin.getByLabel("名称", { exact: true }).fill(channel);
+    await admin.getByLabel("图标", { exact: true }).selectOption({ label: "上传图片" });
     await admin.getByLabel("上传图标").setInputFiles({
       name: "icon.png",
       mimeType: "image/png",
       buffer: await admin.screenshot({ clip: { x: 0, y: 0, width: 200, height: 120 } }),
     });
-    await admin.getByRole("button", { name: "移除图片" }).waitFor();
+    await admin.getByRole("button", { name: "换一张" }).waitFor();
     await admin.getByLabel("供应商密钥").fill("not-a-real-key");
     if (shots) await admin.screenshot({ path: join(shots, "admin-add-channel.png") });
     await submit(admin);
@@ -198,13 +199,14 @@ async function useGroups(admin, user) {
   }
 
   await visit(admin, "admin-groups-before", "/admin/groups");
-  for (const [group, ratio, channel, selectable] of [
-    [cheap, "0.5", channels[0][0], true],
-    [dear, "3", channels[1][0], true],
-    [closed, "1", channels[1][0], false],
+  for (const [group, ratio, channel, selectable, brand] of [
+    [cheap, "0.5", channels[0][0], true, "OpenAI"],
+    [dear, "3", channels[1][0], true, "AWS Bedrock"],
+    [closed, "1", channels[1][0], false, "Azure"],
   ]) {
     await admin.getByRole("button", { name: "新建分组" }).click();
     await admin.getByLabel("名称", { exact: true }).fill(group);
+    await admin.getByLabel("图标", { exact: true }).selectOption({ label: brand });
     await admin.getByLabel("价格倍率").fill(ratio);
     await admin.getByLabel("标签（可选）").fill(`${tag}，${other}`);
     await admin.getByRole("checkbox", { name: channel }).check();
@@ -241,6 +243,12 @@ async function useGroups(admin, user) {
   );
   const saved = await call(admin, "GET", `/key/info?key=${key}`);
   assert.equal(saved.info.metadata.loom_groups.tags[tag].length, 2, "the order of a tag is saved");
+  await user.reload();
+  const route = user.getByRole("row", { name: groupKey }).getByRole("list").first();
+  assert.match((await route.innerText()).replace(/\s+/g, " "), new RegExp(`主用.*${cheap}.*备用.*${dear}`));
+  const loaded = await route.locator("img").evaluateAll((images) => images.map((image) => image.naturalWidth > 0));
+  assert.deepEqual(loaded, [true, true], "both icons load");
+  if (shots) await user.screenshot({ path: join(shots, "user-key-route.png") });
 
   await visit(user, "user-models-groups", "/models");
   await user.getByRole("searchbox").fill(name);
@@ -251,23 +259,23 @@ async function useGroups(admin, user) {
   await ask(user, "你好");
   await user.getByText(/输出 \d+ tokens/).waitFor();
 
-  const moved = user.getByRole("row", { name: groupKey }).filter({ hasText: "换过分组" });
+  const movedIn = (page) => page.getByRole("row", { name: groupKey }).filter({ has: page.getByLabel(`${cheap}失败`) });
+  const moved = movedIn(user);
   for (let attempt = 0; attempt < 10 && !(await moved.isVisible()); attempt++) {
     await user.waitForTimeout(attempt && 3_000);
     await visit(user, "user-usage-groups", "/usage");
   }
   await moved.getByRole("button", { name: "详情" }).click();
-  await user.getByText(`${cheap}失败后换过来，第 2 次尝试成功`).waitFor();
+  const stops = user.getByRole("list", { name: "请求链路" }).getByRole("listitem");
+  await stops.filter({ hasText: cheap }).filter({ hasText: "服务出错（500）" }).first().waitFor();
+  await stops.filter({ hasText: dear }).filter({ hasText: "回答了请求" }).waitFor();
   assert(!(await user.content()).includes("秘密"), "users never see a channel");
   if (shots) await user.screenshot({ path: join(shots, "user-request-groups.png") });
   await user.getByRole("button", { name: "关闭" }).click();
   await visit(admin, "admin-logs-groups", "/admin/logs");
-  await admin
-    .getByRole("row", { name: groupKey })
-    .filter({ hasText: "换过分组" })
-    .getByRole("button", { name: "详情" })
-    .click();
-  await admin.getByRole("dialog").getByText(channels[1][0]).waitFor();
+  await movedIn(admin).getByRole("button", { name: "详情" }).click();
+  const tried = admin.getByRole("list", { name: "请求链路" });
+  for (const [channel] of channels) await tried.getByText(`渠道 ${channel}`).first().waitFor();
   await admin.getByRole("dialog").getByText("分组倍率 3").waitFor();
   if (shots) await admin.screenshot({ path: join(shots, "admin-request-groups.png") });
 

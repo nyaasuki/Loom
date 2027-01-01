@@ -107,3 +107,9 @@ test("moving and splitting lists", () => {
   assert.deepEqual(move(["a", "b"], 0, -1), ["a", "b"]);
   assert.deepEqual(words("claude， gpt、gpt,, 便宜 "), ["claude", "gpt", "便宜"]);
 });
+
+test("failures keep the groups they name", () => {
+  const message = "Too many requests right now. Try again shortly. Groups: 低价 (500), 稳定 (not tried)";
+  assert.equal(translate(message), "现在请求太多，请稍后再试。分组情况：低价 (500)，稳定（未尝试）");
+  assert.equal(translate("The model took too long to answer."), "模型回答超时。");
+});

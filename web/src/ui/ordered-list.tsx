@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { move } from "@/lib/groups.ts";
 import { Button } from "./basics";
+import { Icon } from "./icon";
 
-export type OrderedItem = { id: string; name: string; detail?: ReactNode };
+export type OrderedItem = { id: string; name: string; icon?: string; detail?: ReactNode };
 
 /** Buttons instead of dragging, so it also works with a keyboard and on phones. */
 export function OrderedList({
@@ -19,9 +20,10 @@ export function OrderedList({
   const ids = items.map((item) => item.id);
   return (
     <ol aria-label={label} className="border-line divide-line divide-y rounded-md border">
-      {items.map(({ id, name, detail }, index) => (
+      {items.map(({ id, name, icon, detail }, index) => (
         <li key={id} className="flex items-center gap-2 py-1.5 pr-1 pl-3">
           <span className="text-muted w-5 shrink-0 tabular-nums">{index + 1}</span>
+          <Icon icon={icon ?? ""} name={name} />
           <div className="min-w-0 flex-1">
             <div className="break-words">{name}</div>
             {detail}

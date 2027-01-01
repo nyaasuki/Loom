@@ -7,11 +7,11 @@ from typing import Final, Literal
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from loom_server import upstream
-from loom_server.upstream import CHARGED, LOG_NOTES, Row
+from loom_server import failures, upstream
+from loom_server.privacy import opaque_ids
+from loom_server.upstream import CHARGED, LOG_NOTES, TRAIL, Row, Step
 
 _LOG_FIELDS: Final = (
-    "request_id",
     "spend",
     "prompt_tokens",
     "completion_tokens",
@@ -21,7 +21,7 @@ _LOG_FIELDS: Final = (
     "status",
 )
 _LOG_METADATA: Final = ("user_api_key_alias", "status")
-_ERROR: Final = ("error_code", "error_class", "error_message")
+_STEP: Final = ("model", "group", "name", "result", "kind", "code", "seconds")
 _METRICS: Final = ("spend", "total_tokens", "api_requests", "failed_requests")
 
 
@@ -54,13 +54,30 @@ async def own_logs(app: FastAPI, user_id: str, wanted: LogFilter) -> Row:
 
 def _visible(row: Row) -> Row:
     metadata: Final = row.get("metadata") or {}
+    notes: Final = metadata.get(LOG_NOTES) or {}
+    steps: Final = tuple(notes.get(TRAIL) or ())
     return {
         **_only(_LOG_FIELDS, row),
+        "request_id": opaque_ids(str(row["request_id"]).encode()).decode(),
         "metadata": {
             **_only(_LOG_METADATA, metadata),
-            "error_information": _only(_ERROR, metadata.get("error_information")),
-            LOG_NOTES: _only((CHARGED,), metadata.get(LOG_NOTES)),
+            "error_information": _error(metadata.get("error_information") or {}, steps),
+            LOG_NOTES: {CHARGED: notes.get(CHARGED), TRAIL: [_only(_STEP, step) for step in steps]},
         },
+    }
+
+
+def _error(logged: Row, steps: Sequence[Row]) -> Row | None:
+    name: Final = logged.get("error_class")
+    if not name:
+        return None
+    kind: Final = failures.known_kind(str(name))
+    return {
+        "error_code": logged.get("error_code"),
+        "error_class": kind,
+        "error_message": logged.get("error_message")
+        if failures.is_own(kind)
+        else failures.advice(kind, [Step(**step) for step in steps]),
     }
 
 

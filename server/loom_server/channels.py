@@ -6,7 +6,6 @@ channel copies them to its models.
 """
 
 import json
-import re
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Final
@@ -15,10 +14,10 @@ from fastapi import HTTPException, Path, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from loom_server import groups, routing, upstream
+from loom_server.icons import Icon
 from loom_server.upstream import Row, call_as
 
 _INFO: Final = "loom_channel"
-_IMAGE: Final = re.compile(r"data:image/(png|webp);base64,[A-Za-z0-9+/]+={0,2}")
 
 ChannelId = Annotated[str, Path(pattern=r"^loom-[0-9a-f]{12}$")]
 
@@ -70,17 +69,10 @@ class ChannelForm(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=60)
-    icon: str = Field(default="", max_length=60_000)
+    icon: Icon = ""
     key: str | None = Field(default=None, min_length=1, max_length=10_000)
     address: str | None = Field(default=None, min_length=1, max_length=2_000, pattern=r"^https?://")
     rules: Rules = Rules()
-
-    @field_validator("icon")
-    @classmethod
-    def _small_image_or_letters(cls, icon: str) -> str:
-        if len(icon) > 16 and not _IMAGE.fullmatch(icon):
-            raise ValueError("icon must be a PNG or WebP data URL, or a few characters")
-        return icon
 
 
 class NewChannel(ChannelForm):

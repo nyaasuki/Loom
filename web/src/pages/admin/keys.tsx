@@ -58,7 +58,7 @@ export function AdminKeys() {
               item.user?.user_alias ??
               userLabel(item.user_id) ?? <Badge tone="warn">未绑定</Badge>,
           },
-          ...keyDetails,
+          ...keyDetails(true),
           {
             title: "操作",
             numeric: true,
