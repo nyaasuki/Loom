@@ -1,36 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { useRef, useState } from "react";
+import { behindCurtain } from "@/layout/curtain.ts";
+import { SignedOutPage } from "@/layout/signed-out.tsx";
 import { actions, queries } from "@/lib/data";
 import { currentSession, forgetSession } from "@/lib/session.ts";
 import { Button, Notice, TextField } from "@/ui/basics";
 
-const threads = Array.from({ length: 48 }, (_, index) => index);
-
-export function SignedOutPage({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="grid min-h-dvh grid-rows-[88px_1fr] md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-1">
-      <svg aria-hidden viewBox="0 0 480 900" preserveAspectRatio="none" className="bg-panel size-full">
-        {threads.map((index) => (
-          <rect key={index} x={index * 10 + 1.5} width={7} height={900} fill="var(--indigo)" opacity={1 - index / 52} />
-        ))}
-      </svg>
-      <main className="flex items-start justify-center px-6 py-12 md:items-center">
-        <div className="w-full max-w-sm">
-          <h1 className="mb-6 text-2xl font-semibold">{title}</h1>
-          {children}
-        </div>
-      </main>
-    </div>
-  );
-}
-
 export function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const button = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const client = useQueryClient();
-  const registration = useQuery(queries.registration()).data?.mode ?? "closed";
+  const features = useQuery(queries.features()).data;
   const login = useMutation({
     mutationFn: async () => {
       forgetSession();
@@ -40,7 +23,9 @@ export function Login() {
       client.clear();
       const session = currentSession();
       if (!session) throw new Error("登录成功，但浏览器没有保存登录状态。请允许本站使用 Cookie。");
-      await navigate({ to: session.mustChangePassword ? "/password" : session.isAdmin ? "/admin" : "/" });
+      await behindCurtain(button.current, () => {
+        void navigate({ to: session.mustChangePassword ? "/password" : session.isAdmin ? "/admin" : "/" });
+      });
     },
   });
   return (
@@ -69,12 +54,18 @@ export function Login() {
           onChange={(event) => setPassword(event.target.value)}
         />
         {login.error ? <Notice tone="bad">{login.error.message}</Notice> : null}
-        <Button type="submit" tone="primary" busy={login.isPending}>
+        <Button ref={button} type="submit" tone="primary" size="lg" className="mt-2" busy={login.isPending}>
           登录
         </Button>
-        <p className="text-muted">忘记密码时，请联系管理员重设。</p>
-        {registration === "closed" ? null : (
-          <Link to="/register" className="text-indigo self-start">
+        {features?.password_reset ? (
+          <Link to="/forgot-password" className="text-brand self-center underline underline-offset-4">
+            忘记密码
+          </Link>
+        ) : (
+          <p className="text-muted-foreground text-center">忘记密码时，请联系管理员重设。</p>
+        )}
+        {features === undefined || features.registration === "closed" ? null : (
+          <Link to="/register" className="text-brand self-center underline underline-offset-4">
             没有账号，去注册
           </Link>
         )}

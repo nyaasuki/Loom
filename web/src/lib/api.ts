@@ -56,11 +56,42 @@ const translations: readonly (readonly [RegExp, string])[] = [
   [/^LiteLLM has no provider named/, "LiteLLM 不认识这个供应商，请从列表里选择。"],
   [/^The channel is for/, "渠道和模型的供应商不同，不能移入。"],
   [/^ExceededBudget: User/, "余额已用完，充值后才能继续。"],
+  [/^ExceededBudget: Team/, "团队余额已用完，充值后才能继续。"],
+  [/^No mail server is set up/, "还没有设置发信邮箱。"],
+  [/^The mail server did not accept the message\. /, "邮件服务器没有接受这封邮件："],
+  [/^Enter the password again when you change/, "换了服务器或账号，要重新填写密码。"],
+  [/^Too many requests from this address/, "这个网络请求得太频繁，请过一会儿再试。"],
+  [/^A code was sent less than a minute ago/, "验证码刚刚发过，请一分钟后再试。"],
+  [/^The email code is wrong or has expired/, "验证码不对或已过期，请重新发送。"],
+  [/^This link has expired or was already used/, "这个链接已经过期或用过了，请重新申请。"],
+  [/^No webhook is set up/, "还没有设置通知地址。"],
+  [/^The webhook did not accept the message\. /, "通知地址没有接受这条消息："],
+  [/^Only managers of this team can do this/, "只有团队管理者能这样做。"],
+  [/^You have no such team|^This team does not exist/, "没有这个团队，或者你不在里面。"],
+  [/^They are in this team already/, "这个人已经在团队里了。"],
+  [/^No such account/, "没有这个账号，请先让对方注册。"],
+  [/^They are not in this team/, "这个人已经不在团队里了。"],
+  [/^You have no such key|^There is no such key/, "没有这个密钥，它可能已经被删除。"],
+  [/^This announcement does not exist/, "这条公告已经被删除。"],
+  [/^Enter the secret key/, "请填写 Stripe 密钥。"],
+  [/^Online payment is not/, "现在不能在线充值，请联系管理员。"],
+  [/^This payment does not exist/, "没有这笔充值。"],
+  [/^Stripe charged a different amount/, "Stripe 收到的金额和这笔充值不一致，没有入账。请联系管理员核对。"],
+  [/^Stripe could not be reached/, "暂时连不上 Stripe，请稍后再试。"],
+  [/^Stripe refused the request: /, "Stripe 拒绝了请求："],
 ];
 
 /** Falls back to the server's own words, which are more useful than a generic Chinese message. */
-export const translate = (message: string) =>
-  translateFailure(message) ?? translations.find(([known]) => known.test(message))?.[1] ?? message;
+export function translate(message: string): string {
+  const failure = translateFailure(message);
+  if (failure) return failure;
+  const between = /^Choose between (\S+) and (\S+) dollars/.exec(message);
+  if (between) return `充值金额要在 $${between[1]} 和 $${between[2]} 之间。`;
+  const [known, text] = translations.find(([known]) => known.test(message)) ?? [];
+  if (!known || !text) return message;
+  // What comes after a colon is the reason that another service gave.
+  return text.endsWith("：") ? message.replace(known, text) : text;
+}
 
 async function send(path: string, options: Options): Promise<Response> {
   const query = Object.entries(options.query ?? {}).filter(([, value]) => value !== undefined && value !== "");

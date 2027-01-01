@@ -1,98 +1,139 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
+import { type Art, Sheet, SheetFoot, useSheet } from "@/components/ui/sheet";
+import { Button as Base } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
+import { Glyph } from "@/dots/glyph.tsx";
 import { Button, Notice } from "./basics";
-import { useToast } from "./toast";
 
-/** Mounted only while open, so its state starts fresh every time. */
-export function Dialog({
-  title,
-  wide = false,
-  onClose,
-  children,
-}: {
+export function Dialog(props: {
   title: string;
+  lead?: ReactNode;
+  art?: Art | null;
+  artHeight?: number;
   wide?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => ref.current?.showModal(), []);
+  return <Sheet {...props} />;
+}
+
+/** A button that closes the sheet it is in. */
+export function CloseButton({
+  children = "关闭",
+  tone = "plain",
+}: {
+  children?: ReactNode;
+  tone?: "plain" | "primary";
+}) {
+  const { close } = useSheet();
   return (
-    <dialog
-      ref={ref}
-      aria-label={title}
-      onClose={onClose}
-      className={`bg-surface text-ink rounded-lg p-6 shadow-2xl ${wide ? "w-[min(44rem,calc(100vw-2rem))]" : "w-[min(28rem,calc(100vw-2rem))]"}`}
-    >
-      <h2 className="mb-4 text-lg font-semibold">{title}</h2>
+    <Button tone={tone} onClick={close}>
       {children}
-    </dialog>
+    </Button>
   );
 }
 
 type FormDialogProps = {
   title: string;
+  lead?: ReactNode;
+  art?: Art | null;
+  artHeight?: number;
   submit: string;
   done?: string;
   danger?: boolean;
   disabled?: boolean;
+  wide?: boolean;
   /** Set when a result follows in the same place, such as a new key that is shown once. */
   keepOpen?: boolean;
+  /** Shown under the fields and away from the save button, such as the row that deletes the thing. */
+  after?: ReactNode;
   onSubmit: () => Promise<unknown>;
   onClose: () => void;
   children: ReactNode;
 };
 
-export function FormDialog(props: FormDialogProps) {
-  const { title, submit, done, danger, disabled, keepOpen, onSubmit, onClose, children } = props;
+export function FormDialog({ title, lead, art, artHeight, wide, onClose, ...form }: FormDialogProps) {
+  return (
+    <Sheet title={title} lead={lead} art={art} artHeight={artHeight} wide={wide} onClose={onClose}>
+      <SheetForm {...form} />
+    </Sheet>
+  );
+}
+
+/** The form of a sheet, for sheets that hold several. */
+export function SheetForm(
+  props: Pick<
+    FormDialogProps,
+    "submit" | "done" | "danger" | "disabled" | "keepOpen" | "after" | "onSubmit" | "children"
+  >,
+) {
+  const { submit, done, danger, disabled, keepOpen, after, onSubmit, children } = props;
   const client = useQueryClient();
   const toast = useToast();
+  const { close } = useSheet();
   const mutation = useMutation({
     mutationFn: onSubmit,
     onSettled: () => client.invalidateQueries(),
     onSuccess: () => {
       if (done) toast(done);
-      if (!keepOpen) onClose();
+      if (!keepOpen) close();
     },
   });
   return (
-    <Dialog title={title} onClose={onClose}>
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          mutation.mutate();
-        }}
-      >
-        {children}
-        {mutation.error ? <Notice tone="bad">{mutation.error.message}</Notice> : null}
-        <div className="mt-2 flex justify-end gap-2">
-          <Button onClick={onClose}>取消</Button>
-          <Button type="submit" tone={danger ? "danger" : "primary"} busy={mutation.isPending} disabled={disabled}>
-            {submit}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+    <form
+      className="flex min-h-full flex-col"
+      onSubmit={(event) => {
+        event.preventDefault();
+        mutation.mutate();
+      }}
+    >
+      <div className="flex flex-1 flex-col gap-4">{children}</div>
+      {after}
+      <SheetFoot>
+        {mutation.error ? (
+          <div className="mb-3">
+            <Notice tone="bad">{mutation.error.message}</Notice>
+          </div>
+        ) : null}
+        <Base
+          type="submit"
+          size="lg"
+          className="w-full"
+          variant={danger ? "destructive" : "default"}
+          busy={mutation.isPending}
+          disabled={disabled}
+        >
+          {submit}
+        </Base>
+      </SheetFoot>
+    </form>
   );
 }
 
 export function CopyField({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<"copied" | "failed" | null>(null);
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="font-medium">{label}</span>
-      <div className="flex gap-2">
-        <code className="border-line bg-panel min-w-0 flex-1 rounded-md border px-3 py-2 text-[13px] break-all select-all">
+      <span className="text-muted-foreground text-[15px]">{label}</span>
+      <div className="bg-secondary flex items-center gap-3 rounded-[18px] py-2.5 pr-2.5 pl-[18px]">
+        <code className="min-w-0 flex-1 font-sans text-[15px] font-medium break-all whitespace-pre-line select-all">
           {value}
         </code>
         <Button
           onClick={async () => {
-            await navigator.clipboard.writeText(value);
-            setCopied(true);
+            try {
+              await navigator.clipboard.writeText(value);
+              setState("copied");
+            } catch {
+              // Browsers only allow copying on HTTPS pages.
+              setState("failed");
+            }
+            setTimeout(() => setState(null), 1600);
           }}
         >
-          {copied ? "已复制" : "复制"}
+          <Glyph mark={state === "copied" ? "check" : "copy"} size={15} />
+          {state === "copied" ? "已复制" : state === "failed" ? "请手动选择复制" : "复制"}
         </Button>
       </div>
     </div>

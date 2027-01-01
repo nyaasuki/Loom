@@ -1,13 +1,18 @@
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
-import { actions, type Group, type LedgerEntry, queries, type User } from "@/lib/data";
-import { BUILT_IN_ADMIN, count, money, userLabel } from "@/lib/format";
-import { generatePassword, PASSWORD_HINT } from "@/lib/password.ts";
-import { Badge, Button, Field, Input, Notice, Page, Segmented, Select, TextField } from "@/ui/basics";
-import { CopyField, Dialog, FormDialog } from "@/ui/dialog";
-import { PagedTable } from "@/ui/table";
-import { asLimit, isIncomplete, limitText, type ModelAccess, ModelAccessField, RateLimitFields } from "../pickers";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
+import { Glyph } from "@/dots/glyph.tsx";
+import { Meter } from "@/dots/meter.tsx";
+import { shapeOf } from "@/dots/patterns.ts";
+import { cn } from "@/lib/cn.ts";
+import { queries, type User } from "@/lib/data";
+import { count, money } from "@/lib/format";
+import { Badge, Page } from "@/ui/basics";
+import { Loading, LoadError, Pages } from "@/ui/table";
+import { nameOf, TopUp } from "./top-up";
+import { CreateUser, ManageUser, NO_MODELS, roles, Threshold } from "./user-sheets";
 
 const shows = [
   ["all", "全部"],
@@ -15,58 +20,53 @@ const shows = [
   ["unlimited", "不限额度"],
 ] as const;
 
-const roles: Record<string, string> = {
-  proxy_admin: "管理员",
-  proxy_admin_viewer: "只读管理员",
-  internal_user: "普通用户",
-  internal_user_viewer: "只读用户",
-};
-
-type Open =
-  | { kind: "edit" | "groups" | "balance" | "password" | "delete"; user: User }
-  | { kind: "create" | "threshold" | "batch" }
-  | null;
-
-/** LiteLLM's own names for these two choices. An empty list would leave the saved one unchanged. */
-const NO_MODELS = "no-default-models";
-const ALL_MODELS = "all-proxy-models";
-
-const ADMIN = "proxy_admin";
-
-const nameOf = (user: User) => user.user_email ?? user.user_alias ?? userLabel(user.user_id) ?? "";
+type Open = { kind: "manage"; user: User } | { kind: "top-up"; users: readonly User[] } | { kind: "create" | "line" };
 
 export function Users() {
   const [search, setSearch] = useState("");
   const [show, setShow] = useState<(typeof shows)[number][0]>("all");
   const [page, setPage] = useState(1);
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open | null>(null);
   const [chosen, setChosen] = useState<ReadonlyMap<string, User>>(new Map());
   const needle = useDeferredValue(search.trim());
-  const overview = useQuery(queries.overview());
-  const threshold = overview.data?.low_balance_threshold ?? 0;
+  const overview = useQuery(queries.overview()).data;
+  const { data, error, isPlaceholderData } = useQuery({
+    ...queries.users({ page, search: needle, show }),
+    placeholderData: keepPreviousData,
+  });
+  const line = overview?.low_balance_threshold ?? 0;
   const close = () => setOpen(null);
+  const choose = (user: User) =>
+    setChosen((before) => {
+      const next = new Map(before);
+      if (!next.delete(user.user_id)) next.set(user.user_id, user);
+      return next;
+    });
   return (
     <Page
-      title="用户与余额"
-      lead="余额用完后，代理会直接拒绝该用户的请求。"
+      title={overview ? `${count(overview.users)} 位用户，一共还有 ${money(overview.available)}。` : "用户与余额。"}
+      lead={
+        overview
+          ? overview.low_balance_users > 0
+            ? `${count(overview.low_balance_users)} 位的余额不足。`
+            : "大家的余额都够用。"
+          : "正在读取。"
+      }
       actions={
         <>
-          {chosen.size > 0 ? (
-            <Button onClick={() => setOpen({ kind: "batch" })}>给选中的 {count(chosen.size)} 人充值</Button>
-          ) : null}
-          <Button onClick={() => setOpen({ kind: "threshold" })}>设置低余额提醒</Button>
-          <Button tone="primary" onClick={() => setOpen({ kind: "create" })}>
-            新建用户
+          <Button variant="secondary" onClick={() => setOpen({ kind: "line" })}>
+            提醒线 {money(line)}
           </Button>
+          <Button onClick={() => setOpen({ kind: "create" })}>新建用户</Button>
         </>
       }
     >
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2.5">
         <Input
           type="search"
           aria-label="搜索用户"
           placeholder="搜索邮箱、名称或用户 ID"
-          className="max-w-xs"
+          boxClassName="w-80 max-md:w-full"
           value={search}
           onChange={(event) => {
             setSearch(event.target.value);
@@ -82,549 +82,124 @@ export function Users() {
             setPage(1);
           }}
         />
+        {chosen.size > 0 ? (
+          <span className="flex animate-[rise_300ms_var(--ease-out)] gap-2 md:ml-auto">
+            <Button variant="dark" onClick={() => setOpen({ kind: "top-up", users: [...chosen.values()] })}>
+              给选中的 {count(chosen.size)} 人充值
+            </Button>
+            <Button variant="ghost" onClick={() => setChosen(new Map())}>
+              取消选择
+            </Button>
+          </span>
+        ) : null}
       </div>
-      <PagedTable
-        query={queries.users({ page, search: needle, show })}
-        page={page}
-        onPage={setPage}
-        rows={(data) => data.items}
-        total={(data) => data.total}
-        rowKey={(user) => user.user_id}
-        empty={needle || show !== "all" ? "没有符合条件的用户。" : "还没有用户。新建一个，再给他充值。"}
-        columns={[
-          {
-            title: "选择",
-            cell: (user) => (
-              <input
-                type="checkbox"
-                aria-label={`选择 ${nameOf(user)}`}
-                checked={chosen.has(user.user_id)}
-                onChange={(event) =>
-                  setChosen(
-                    new Map(
-                      event.target.checked
-                        ? [...chosen, [user.user_id, user] as const]
-                        : [...chosen].filter(([id]) => id !== user.user_id),
-                    ),
-                  )
-                }
+      {error ? <LoadError error={error} /> : null}
+      {!data && !error ? <Loading /> : null}
+      {data ? (
+        <div className={cn("transition-opacity", isPlaceholderData && "opacity-60")}>
+          <ul>
+            {data.items.map((user, index) => (
+              <UserRow
+                key={user.user_id}
+                user={user}
+                index={index}
+                line={user.low_balance_threshold ?? line}
+                chosen={chosen.has(user.user_id)}
+                onChoose={() => choose(user)}
+                onTopUp={() => setOpen({ kind: "top-up", users: [user] })}
+                onManage={() => setOpen({ kind: "manage", user })}
               />
-            ),
-          },
-          {
-            title: "用户",
-            cell: (user) => (
-              <div>
-                <div className="font-medium">{nameOf(user)}</div>
-                {user.user_alias && user.user_email ? (
-                  <div className="text-muted text-[13px]">{user.user_alias}</div>
-                ) : null}
-              </div>
-            ),
-          },
-          {
-            title: "角色",
-            cell: (user) => (
-              <span className="inline-flex flex-wrap items-center gap-2">
-                {roles[user.user_role ?? ""] ?? user.user_role ?? "未设置"}
-                {user.models.includes(NO_MODELS) ? <Badge tone="bad">禁止调用</Badge> : null}
-              </span>
-            ),
-          },
-          {
-            title: "可用余额",
-            numeric: true,
-            cell: (user) => <Available user={user} threshold={threshold} />,
-          },
-          { title: "已用", numeric: true, cell: (user) => money(user.spend) },
-          {
-            title: "密钥",
-            numeric: true,
-            cell: (user) => (
-              <Link to="/admin/keys" search={{ user: user.user_id }} className="text-indigo">
-                {count(user.key_count)}
-              </Link>
-            ),
-          },
-          {
-            title: "操作",
-            numeric: true,
-            cell: (user) => (
-              <>
-                <Button tone="quiet" onClick={() => setOpen({ kind: "edit", user })}>
-                  编辑
-                </Button>
-                <Button tone="quiet" onClick={() => setOpen({ kind: "balance", user })}>
-                  调整余额
-                </Button>
-                <Button tone="quiet" onClick={() => setOpen({ kind: "groups", user })}>
-                  分组权限
-                </Button>
-                <Link
-                  to="/admin/ledger"
-                  search={{ user: user.user_id }}
-                  className="text-indigo hover:bg-indigo-soft rounded-md px-2 py-2 font-medium"
-                >
-                  流水
-                </Link>
-                {user.user_id === BUILT_IN_ADMIN ? null : (
-                  <>
-                    <Button tone="quiet" onClick={() => setOpen({ kind: "password", user })}>
-                      重设密码
-                    </Button>
-                    <Button tone="quiet" onClick={() => setOpen({ kind: "delete", user })}>
-                      删除
-                    </Button>
-                  </>
-                )}
-              </>
-            ),
-          },
-        ]}
-      />
-      {open?.kind === "edit" ? <EditUser user={open.user} onClose={close} /> : null}
-      {open?.kind === "groups" ? <UserGroups user={open.user} onClose={close} /> : null}
-      {open?.kind === "batch" ? (
-        <BatchTopUp users={[...chosen.values()]} onDone={() => setChosen(new Map())} onClose={close} />
+            ))}
+          </ul>
+          {data.items.length === 0 ? (
+            <p className="text-muted-foreground border-t py-10">
+              {needle || show !== "all" ? "没有符合条件的用户。" : "还没有用户。新建一个，再给他充值。"}
+            </p>
+          ) : null}
+          <Pages page={page} total={data.total} onPage={setPage} />
+        </div>
+      ) : null}
+      {open?.kind === "manage" ? <ManageUser user={open.user} onClose={close} /> : null}
+      {open?.kind === "top-up" ? (
+        <TopUp users={open.users} onDone={() => setChosen(new Map())} onClose={close} />
       ) : null}
       {open?.kind === "create" ? <CreateUser onClose={close} /> : null}
-      {open?.kind === "threshold" ? <Threshold current={threshold} onClose={close} /> : null}
-      {open?.kind === "balance" ? <ChangeBalance user={open.user} onClose={close} /> : null}
-      {open?.kind === "password" ? <ResetPassword user={open.user} onClose={close} /> : null}
-      {open?.kind === "delete" ? (
-        <FormDialog
-          title={`删除用户“${nameOf(open.user)}”`}
-          submit="删除用户"
-          done="用户已删除"
-          danger
-          onSubmit={() => actions.deleteUser(open.user.user_id)}
-          onClose={close}
-        >
-          <p>
-            该用户的 {count(open.user.key_count)} 个密钥会一起删除并立即失效，
-            {open.user.available === null ? "" : `剩余余额 ${money(open.user.available)} 作废，`}
-            不能恢复。余额流水会保留。
-          </p>
-        </FormDialog>
-      ) : null}
+      {open?.kind === "line" ? <Threshold current={line} onClose={close} /> : null}
     </Page>
   );
 }
 
-function Available({ user, threshold }: { user: User; threshold: number }) {
-  if (user.available === null) return <span className="text-muted">不限额度</span>;
+function UserRow({
+  user,
+  index,
+  line,
+  chosen,
+  onChoose,
+  onTopUp,
+  onManage,
+}: {
+  user: User;
+  index: number;
+  line: number;
+  chosen: boolean;
+  onChoose: () => void;
+  onTopUp: () => void;
+  onManage: () => void;
+}) {
+  const name = nameOf(user);
+  const low = user.available !== null && user.available < line;
+  // Before the first top-up there is nothing to compare with, so whatever is there counts as all of it.
+  const full = Math.max(user.full ?? 0, user.available ?? 0);
+  const share = user.available === null ? null : full > 0 ? Math.max(0, user.available) / full : 0;
   return (
-    <span className="inline-flex items-center gap-2">
-      {user.available <= 0 ? (
-        <Badge tone="bad">已用完</Badge>
-      ) : user.available < threshold ? (
-        <Badge tone="warn">不足</Badge>
-      ) : null}
-      {money(user.available)}
-    </span>
-  );
-}
-
-type Change = Exclude<LedgerEntry["kind"], "redeem" | "payment">;
-
-const changeText: Record<Change, { title: string; submit: string; done: string; effect?: string }> = {
-  topup: { title: "充值", submit: "充值", done: "已充值" },
-  deduct: { title: "扣减", submit: "扣减", done: "已扣减" },
-  clear: {
-    title: "清零",
-    submit: "清零余额",
-    done: "余额已清零",
-    effect: "剩余余额全部扣除，充值之前该用户的请求会被拒绝。",
-  },
-  limit: {
-    title: "余额归零并限制",
-    submit: "改为按余额限制",
-    done: "已改为按余额限制",
-    effect: "可用余额从 0 开始，充值之前该用户的请求会被拒绝。",
-  },
-  unlimit: {
-    title: "不限额度",
-    submit: "改为不限额度",
-    done: "已改为不限额度",
-    effect: "该用户可以无限使用，现有余额不再生效。",
-  },
-};
-
-function ChangeBalance({ user, onClose }: { user: User; onClose: () => void }) {
-  const [kind, setKind] = useState<Change>("topup");
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  // The key only changes when the form does, so retrying after a lost response cannot credit twice.
-  const [attempt, setAttempt] = useState(() => crypto.randomUUID());
-  function edit<T>(set: (value: T) => void, value: T) {
-    set(value);
-    setAttempt(crypto.randomUUID());
-  }
-  const unlimited = user.available === null;
-  const choices: readonly Change[] = unlimited ? ["topup", "limit"] : ["topup", "deduct", "clear", "unlimit"];
-  const { submit, done, effect } = changeText[kind];
-  const after = (user.available ?? 0) + (kind === "deduct" ? -1 : 1) * (Number(amount) || 0);
-  const amountHint = unlimited
-    ? "充值后该用户改为按余额限制，可用余额等于这次充值的金额。"
-    : amount
-      ? `调整后余额 ${money(after)}`
-      : undefined;
-  return (
-    <FormDialog
-      title={`调整余额：${nameOf(user)}`}
-      submit={submit}
-      done={done}
-      danger={kind === "clear"}
-      onSubmit={() =>
-        actions.changeBalance({ user_id: user.user_id, kind, amount: effect ? "0" : amount, note }, attempt)
-      }
-      onClose={onClose}
+    <li
+      aria-label={name}
+      style={{ "--i": Math.min(index, 12) }}
+      className="rise grid min-h-[86px] grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t py-3 lg:grid-cols-[44px_minmax(0,1fr)_minmax(0,1.5fr)_120px_auto]"
     >
-      <p>
-        当前可用余额：<strong>{money(user.available)}</strong>
-      </p>
-      <Segmented
-        label="操作"
-        value={kind}
-        onChange={(next) => edit(setKind, next)}
-        options={choices.map((choice) => [choice, changeText[choice].title] as const)}
-      />
-      {effect ? (
-        <Notice tone="warn">{effect}</Notice>
-      ) : (
-        <TextField
-          label="金额（美元）"
-          hint={amountHint}
-          type="number"
-          min="0.00000001"
-          step="any"
-          required
-          value={amount}
-          onChange={(event) => edit(setAmount, event.target.value)}
-        />
-      )}
-      <TextField
-        label="备注"
-        hint="用户能看到这条备注。"
-        maxLength={500}
-        value={note}
-        onChange={(event) => edit(setNote, event.target.value)}
-      />
-    </FormDialog>
-  );
-}
-
-function BatchTopUp({ users, onDone, onClose }: { users: readonly User[]; onDone: () => void; onClose: () => void }) {
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [attempt, setAttempt] = useState(() => crypto.randomUUID());
-  const edit = (set: (value: string) => void, value: string) => {
-    set(value);
-    setAttempt(crypto.randomUUID());
-  };
-  const unlimited = users.filter((user) => user.available === null).length;
-  // Each user has a fixed key within one attempt, so a retry after a failure skips those already credited.
-  const submit = async () => {
-    for (const [index, user] of users.entries()) {
-      const change = { user_id: user.user_id, kind: "topup", amount, note };
-      await actions.changeBalance(change, `${attempt}:${user.user_id}`).catch((error: Error) => {
-        throw new Error(`已给 ${index} 人充值，到“${nameOf(user)}”时失败：${error.message} 再次提交会从这里继续。`);
-      });
-    }
-    onDone();
-  };
-  return (
-    <FormDialog
-      title={`给 ${count(users.length)} 人充值`}
-      submit="充值"
-      done={`已给 ${count(users.length)} 人充值`}
-      onSubmit={submit}
-      onClose={onClose}
-    >
-      <p className="text-muted max-h-24 overflow-y-auto">{users.map(nameOf).join("、")}</p>
-      {unlimited > 0 ? (
-        <Notice tone="warn">其中 {count(unlimited)} 人现在不限额度，充值后会改为按余额限制。</Notice>
-      ) : null}
-      <TextField
-        label="每人金额（美元）"
-        hint={amount ? `合计 ${money(Number(amount) * users.length)}` : undefined}
-        type="number"
-        min="0.00000001"
-        step="any"
-        required
-        value={amount}
-        onChange={(event) => edit(setAmount, event.target.value)}
-      />
-      <TextField
-        label="备注"
-        hint="用户能看到这条备注。"
-        maxLength={500}
-        value={note}
-        onChange={(event) => edit(setNote, event.target.value)}
-      />
-    </FormDialog>
-  );
-}
-
-function accessOf(user: User): ModelAccess {
-  if (user.models.includes(NO_MODELS)) return { kind: "none", models: [] };
-  if (user.models.length === 0 || user.models.includes(ALL_MODELS)) return { kind: "all", models: [] };
-  return { kind: "some", models: user.models };
-}
-
-function EditUser({ user, onClose }: { user: User; onClose: () => void }) {
-  const builtIn = user.user_id === BUILT_IN_ADMIN;
-  const [alias, setAlias] = useState(user.user_alias ?? "");
-  const [role, setRole] = useState(user.user_role ?? "internal_user");
-  const [rpm, setRpm] = useState(limitText(user.rpm_limit));
-  const [tpm, setTpm] = useState(limitText(user.tpm_limit));
-  const [access, setAccess] = useState(() => accessOf(user));
-  const models = { all: [ALL_MODELS], none: [NO_MODELS], some: [...access.models] }[access.kind];
-  const [attempt] = useState(() => crypto.randomUUID());
-  const promoted = role === ADMIN && user.user_role !== ADMIN;
-  const demoted = role !== ADMIN && user.user_role === ADMIN;
-  return (
-    <FormDialog
-      title={`编辑用户：${nameOf(user)}`}
-      submit="保存"
-      done="用户已保存"
-      disabled={isIncomplete(access)}
-      onSubmit={async () => {
-        await actions.updateUser({
-          user_id: user.user_id,
-          user_alias: alias.trim(),
-          rpm_limit: asLimit(rpm),
-          tpm_limit: asLimit(tpm),
-          models,
-          ...(role === user.user_role ? {} : { user_role: role }),
-        });
-        if (promoted && user.available !== null) {
-          const change = { user_id: user.user_id, kind: "unlimit", amount: "0", note: "改为管理员" };
-          await actions.changeBalance(change, attempt);
-        }
-      }}
-      onClose={onClose}
-    >
-      <TextField label="名称" value={alias} onChange={(event) => setAlias(event.target.value)} />
-      <Field label="角色" hint={role === user.user_role ? undefined : "用户重新登录后，控制台才会按新角色显示。"}>
-        {(id) => (
-          <Select id={id} disabled={builtIn} value={role} onChange={(event) => setRole(event.target.value)}>
-            {Object.entries(roles).map(([value, text]) => (
-              <option key={value} value={value}>
-                {text}
-              </option>
-            ))}
-          </Select>
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={chosen}
+        aria-label={`选择 ${name}`}
+        className={cn(
+          "ease-spring hover:bg-secondary grid size-11 place-items-center rounded-2xl transition-[background-color,scale] duration-300 active:scale-90",
+          chosen && "bg-brand-soft",
         )}
-      </Field>
-      {promoted && user.available !== null ? (
-        <Notice tone="warn">管理员默认不限额度，保存后该用户的余额不再生效。</Notice>
-      ) : null}
-      {demoted && user.available === null ? (
-        <Notice tone="warn">该用户改为其他角色后仍然不限额度。需要限制时，请再到“调整余额”里设置。</Notice>
-      ) : null}
-      <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />
-      <ModelAccessField value={access} all allowNone onChange={setAccess} />
-      {access.kind === "none" ? (
-        <Notice tone="warn">该用户仍能登录控制台，但所有密钥都会立即无法调用模型。</Notice>
-      ) : null}
-    </FormDialog>
-  );
-}
-
-const exceptions = (group: Group) =>
-  [
-    ["", `跟随分组（${group.selectable ? "允许" : "不允许"}）`],
-    ["yes", "单独允许"],
-    ["no", "单独禁止"],
-  ] as const;
-
-function UserGroups({ user, onClose }: { user: User; onClose: () => void }) {
-  const [allowed, setAllowed] = useState<Readonly<Record<string, boolean>>>(user.groups);
-  const { data, error } = useQuery(queries.groups());
-  const choose = (id: string, choice: string) => {
-    const { [id]: _, ...others } = allowed;
-    setAllowed(choice ? { ...others, [id]: choice === "yes" } : others);
-  };
-  return (
-    <FormDialog
-      title={`分组权限：${nameOf(user)}`}
-      submit="保存"
-      done="分组权限已保存"
-      disabled={!data || data.items.length === 0}
-      onSubmit={() => actions.setUserGroups(user.user_id, allowed)}
-      onClose={onClose}
-    >
-      <p>禁止后，这个用户已经选了该分组的密钥也会立即跳过它。</p>
-      {error ? <Notice tone="bad">{error.message}</Notice> : null}
-      {data?.items.length === 0 ? <p className="text-muted">还没有分组，请先在“分组”页面新建。</p> : null}
-      {data?.items.map((group) => (
-        <Field key={group.id} label={group.name}>
-          {(id) => (
-            <Select
-              id={id}
-              value={group.id in allowed ? (allowed[group.id] ? "yes" : "no") : ""}
-              onChange={(event) => choose(group.id, event.target.value)}
-            >
-              {exceptions(group).map(([value, text]) => (
-                <option key={value} value={value}>
-                  {text}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-      ))}
-    </FormDialog>
-  );
-}
-
-function Threshold({ current, onClose }: { current: number; onClose: () => void }) {
-  const [value, setValue] = useState(String(current));
-  return (
-    <FormDialog
-      title="设置低余额提醒"
-      submit="保存"
-      done="提醒线已保存"
-      onSubmit={() => actions.saveThreshold(Number(value))}
-      onClose={onClose}
-    >
-      <TextField
-        label="提醒线（美元）"
-        hint="余额低于这个数时，用户会在概览页看到提醒，你可以在这里筛选出他们。"
-        type="number"
-        min="0"
-        step="any"
-        required
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-      />
-    </FormDialog>
-  );
-}
-
-function PasswordHandover({ email, password, onClose }: { email: string; password: string; onClose: () => void }) {
-  return (
-    <Dialog title="把登录信息发给用户" onClose={onClose}>
-      <div className="flex flex-col gap-4">
-        <p>密码只显示这一次。用户首次登录时必须改成自己的密码。</p>
-        <CopyField label="登录地址" value={`${window.location.origin}/loom/`} />
-        <CopyField label="账号" value={email} />
-        <CopyField label="初始密码" value={password} />
-        <Button tone="primary" className="self-end" onClick={onClose}>
-          完成
+        onClick={onChoose}
+      >
+        <Glyph mark={chosen ? "check" : shapeOf(`${name}loom`)} size={28} className={chosen ? "text-brand" : ""} />
+      </button>
+      <div className="min-w-0 leading-snug">
+        <b className="block truncate font-semibold">{name}</b>
+        <span className="text-muted-foreground block truncate text-sm">
+          {[user.user_alias ? user.user_email : null, roles[user.user_role ?? ""] ?? user.user_role]
+            .filter(Boolean)
+            .join("，")}
+        </span>
+        {user.models.includes(NO_MODELS) ? <Badge tone="bad">禁止调用</Badge> : null}
+      </div>
+      <div className="min-w-0 max-lg:col-span-3 max-lg:row-start-2" data-balance={user.user_id}>
+        <Meter
+          share={share}
+          tint={low ? "coral" : "ink"}
+          label={user.available === null ? "不限额度" : `可用 ${money(user.available)}，上次充值后是 ${money(full)}`}
+        />
+      </div>
+      <div className="leading-snug max-lg:text-right">
+        <b className={cn("block text-[19px] font-semibold", low && "text-destructive")}>
+          {user.available === null ? "不限额度" : money(user.available)}
+        </b>
+        <span className="text-muted-foreground block text-sm">已用 {money(user.spend)}</span>
+      </div>
+      <div className="flex gap-2 max-lg:col-span-3 max-lg:row-start-3">
+        <Button size="sm" variant={low ? "default" : "secondary"} aria-label={`给 ${name} 充值`} onClick={onTopUp}>
+          充值
+        </Button>
+        <Button size="sm" variant="secondary" aria-label={`管理 ${name}`} onClick={onManage}>
+          管理
         </Button>
       </div>
-    </Dialog>
-  );
-}
-
-function ResetPassword({ user, onClose }: { user: User; onClose: () => void }) {
-  const [password, setPassword] = useState(generatePassword);
-  const [saved, setSaved] = useState(false);
-  if (saved) return <PasswordHandover email={nameOf(user)} password={password} onClose={onClose} />;
-  return (
-    <FormDialog
-      title={`重设密码：${nameOf(user)}`}
-      submit="重设密码"
-      keepOpen
-      onSubmit={async () => {
-        await actions.updateUser({ user_id: user.user_id, password });
-        setSaved(true);
-      }}
-      onClose={onClose}
-    >
-      <TextField
-        label="新密码"
-        hint={PASSWORD_HINT}
-        required
-        autoComplete="off"
-        value={password}
-        onChange={(event) => setPassword(event.target.value)}
-      />
-    </FormDialog>
-  );
-}
-
-function CreateUser({ onClose }: { onClose: () => void }) {
-  const [email, setEmail] = useState("");
-  const [alias, setAlias] = useState("");
-  const [role, setRole] = useState("internal_user");
-  const [amount, setAmount] = useState("");
-  const [password, setPassword] = useState(generatePassword);
-  const [userId, setUserId] = useState<string | null>(null);
-  const [topup] = useState(() => crypto.randomUUID());
-  const [saved, setSaved] = useState(false);
-  const isAdmin = role === ADMIN;
-  if (saved) return <PasswordHandover email={email} password={password} onClose={onClose} />;
-
-  // The user id is kept, so a retry after a failed step continues instead of creating a second user.
-  const create = async () => {
-    const id =
-      userId ??
-      (
-        await actions.createUser({
-          user_email: email.trim(),
-          user_role: role,
-          max_budget: isAdmin ? null : 0,
-          ...(alias.trim() ? { user_alias: alias.trim() } : {}),
-        })
-      ).user_id;
-    setUserId(id);
-    await actions.updateUser({ user_id: id, password });
-    if (!isAdmin && Number(amount) > 0) {
-      await actions.changeBalance({ user_id: id, kind: "topup", amount, note: "初始余额" }, topup);
-    }
-    setSaved(true);
-  };
-  return (
-    <FormDialog title="新建用户" submit="新建用户" keepOpen onSubmit={create} onClose={onClose}>
-      <TextField
-        label="邮箱"
-        type="email"
-        required
-        autoComplete="off"
-        disabled={userId !== null}
-        value={email}
-        onChange={(event) => setEmail(event.target.value)}
-      />
-      <div className="grid grid-cols-2 gap-4">
-        <TextField
-          label="名称（可选）"
-          disabled={userId !== null}
-          value={alias}
-          onChange={(event) => setAlias(event.target.value)}
-        />
-        <Field label="角色">
-          {(id) => (
-            <Select id={id} disabled={userId !== null} value={role} onChange={(event) => setRole(event.target.value)}>
-              <option value="internal_user">普通用户</option>
-              <option value="proxy_admin">管理员</option>
-            </Select>
-          )}
-        </Field>
-      </div>
-      {isAdmin ? (
-        <p className="text-muted">管理员默认不限额度，花费照常记录。</p>
-      ) : (
-        <TextField
-          label="初始余额（美元）"
-          hint="留空则为 0，充值之前不能调用模型。"
-          type="number"
-          min="0"
-          step="any"
-          value={amount}
-          onChange={(event) => setAmount(event.target.value)}
-        />
-      )}
-      <TextField
-        label="初始密码"
-        hint={PASSWORD_HINT}
-        required
-        autoComplete="off"
-        value={password}
-        onChange={(event) => setPassword(event.target.value)}
-      />
-    </FormDialog>
+    </li>
   );
 }

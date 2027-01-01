@@ -1,53 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useState } from "react";
-import { queries, type User } from "@/lib/data";
-import { userLabel } from "@/lib/format";
-import { Field, Input, Segmented, Select, TextField } from "@/ui/basics";
-
-const nameOf = (user: User | undefined, id: string) => user?.user_email ?? user?.user_alias ?? userLabel(id);
+import { PersonSelect } from "@/components/person-select";
+import { Checks } from "@/components/ui/checks";
+import { queries } from "@/lib/data";
+import { Field, fieldLegend, Segmented, TextField } from "@/ui/basics";
 
 export function UserPicker({
-  value,
-  label = "所属用户",
+  label = "属于哪位用户",
   hint,
-  none,
-  onChange,
+  ...picker
 }: {
   value: string;
   label?: string;
   hint?: string;
-  /** Text of the empty choice. Without it a user must be chosen. */
   none?: string;
   onChange: (userId: string) => void;
 }) {
-  const [search, setSearch] = useState("");
-  const needle = useDeferredValue(search.trim());
-  const users = useQuery(queries.users({ page: 1, search: needle, show: "all" })).data?.items ?? [];
-  const chosen = useQuery({ ...queries.users({ page: 1, search: value, show: "all" }), enabled: value !== "" }).data;
-  const current = chosen?.items.find((user) => user.user_id === value);
-  const listed = users.some((user) => user.user_id === value);
   return (
     <Field label={label} hint={hint}>
-      {(id) => (
-        <>
-          <Input
-            type="search"
-            aria-label="搜索用户"
-            placeholder="搜索邮箱或名称"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <Select id={id} required={!none} value={value} onChange={(event) => onChange(event.target.value)}>
-            <option value="">{none ?? "选择用户"}</option>
-            {value && !listed ? <option value={value}>{nameOf(current, value)}</option> : null}
-            {users.map((user) => (
-              <option key={user.user_id} value={user.user_id}>
-                {nameOf(user, user.user_id)}
-              </option>
-            ))}
-          </Select>
-        </>
-      )}
+      {(id) => <PersonSelect id={id} {...picker} />}
     </Field>
   );
 }
@@ -56,7 +26,7 @@ export type ModelAccess = { kind: "all" | "some" | "none"; models: readonly stri
 
 const kinds = [
   ["all", "全部模型"],
-  ["some", "指定模型"],
+  ["some", "只用选中的"],
 ] as const;
 const kindsWithNone = [...kinds, ["none", "禁止调用"]] as const;
 
@@ -81,7 +51,7 @@ export function ModelAccessField({
   const names = [...new Set([...useModelNames(all), ...value.models])];
   return (
     <fieldset>
-      <legend className="mb-1.5 font-medium">可用模型</legend>
+      <legend className={fieldLegend}>可用模型</legend>
       <Segmented
         label="可用模型"
         value={value.kind}
@@ -89,24 +59,14 @@ export function ModelAccessField({
         onChange={(kind) => onChange({ ...value, kind })}
       />
       {value.kind === "some" ? (
-        <div className="border-line mt-2 max-h-36 overflow-y-auto rounded-md border px-3 py-1">
-          {names.map((name) => (
-            <label key={name} className="flex items-center gap-2 py-1">
-              <input
-                type="checkbox"
-                checked={value.models.includes(name)}
-                onChange={(event) =>
-                  onChange({
-                    ...value,
-                    models: event.target.checked
-                      ? [...value.models, name]
-                      : value.models.filter((model) => model !== name),
-                  })
-                }
-              />
-              {name}
-            </label>
-          ))}
+        <div className="mt-3">
+          <Checks
+            label="选中的模型"
+            values={value.models}
+            options={names.map((name) => ({ value: name, text: name }))}
+            onChange={(models) => onChange({ ...value, models })}
+          />
+          {value.models.length === 0 ? <p className="text-muted-foreground mt-2 text-sm">至少选一个模型。</p> : null}
         </div>
       ) : null}
     </fieldset>

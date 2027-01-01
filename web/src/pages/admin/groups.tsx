@@ -1,304 +1,308 @@
+/** Groups: what users choose, what it costs them, and which channels stand behind it. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { actions, type Group, queries, type Tag } from "@/lib/data";
-import { move, words } from "@/lib/groups.ts";
-import { Badge, Button, Notice, Page, Section, TextField } from "@/ui/basics";
-import { FormDialog } from "@/ui/dialog";
-import { Icon, IconField } from "@/ui/icon";
-import { LoadError, Table } from "@/ui/table";
-import { useToast } from "@/ui/toast";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SureButton } from "@/components/sure-button";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
+import { field } from "@/dots/field.ts";
+import { Glyph } from "@/dots/glyph.tsx";
+import { Stage } from "@/dots/stage.tsx";
+import { cn } from "@/lib/cn.ts";
+import { actions, type Channel, type Group, queries, type Tag } from "@/lib/data";
+import { count } from "@/lib/format";
+import { covers, move, words } from "@/lib/groups.ts";
+import { groupMap } from "@/pictures/map.tsx";
+import { Badge, Page, Panel } from "@/ui/basics";
+import { Icon } from "@/ui/icon";
+import { Loading, LoadError } from "@/ui/table";
 import { ratioText, Tags } from "../group-parts";
+import { GroupSheet } from "./group-sheet";
 
-type Open = { kind: "create" } | { kind: "edit" | "delete"; group: Group } | { kind: "tag" | "untag"; tag: Tag } | null;
+const MOST_GROUPS = 9;
+const MOST_CHANNELS = 11;
 
 export function Groups() {
-  const client = useQueryClient();
-  const toast = useToast();
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<{ group?: Group } | null>(null);
   const { data, error } = useQuery(queries.groups());
   const channels = useQuery(queries.channels()).data;
-  const close = () => setOpen(null);
   const groups = data?.items;
-  const order = useMutation({
-    mutationFn: (ids: readonly string[]) => actions.orderGroups(ids),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["groups"] }),
-    onError: (problem) => toast(`操作失败：${problem.message}`),
-  });
-  const shift = (group: Group, by: number) => {
-    const ids = groups?.map(({ id }) => id) ?? [];
-    const from = ids.indexOf(group.id);
-    order.mutate(move(ids, from, from + by));
-  };
-  const channelNames = (group: Group) =>
-    group.channels.map((id) => channels?.find((channel) => channel.id === id)?.name ?? "未知渠道").join("、");
+  const tags = data?.tags ?? [];
+  const closed = groups?.filter((group) => !group.selectable).length ?? 0;
+  const draw = useMemo(
+    () => (groups && channels && groups.length > 0 ? map(groups, data.tags, channels) : null),
+    [groups, channels, data],
+  );
+  const title = !groups ? "分组。" : groups.length === 0 ? "还没有分组。" : "用户只看到分组，看不到渠道。";
+  const lead = !groups
+    ? "正在读取。"
+    : groups.length === 0
+      ? "新建一个并选择渠道，用户才能使用渠道里的模型。"
+      : `每个分组有自己的倍率，10 个点是 1 倍。${closed ? `${count(closed)} 个分组不让用户选。` : ""}`;
   return (
-    <Page
-      title="分组"
-      lead="用户给密钥选择分组，按实际回答的分组收费：官方价 × 供应商加价 × 分组倍率。没有选分组的密钥，依次使用标了“自动”的分组。"
-      actions={
-        <Button tone="primary" onClick={() => setOpen({ kind: "create" })}>
-          新建分组
-        </Button>
-      }
-    >
-      {error ? (
-        <LoadError error={error} />
-      ) : (
-        <Table
-          rows={groups}
-          rowKey={(group) => group.id}
-          empty="还没有分组。新建一个并选择渠道，用户才能使用渠道里的模型。"
-          columns={[
-            {
-              title: "分组",
-              cell: (group) => (
-                <div>
-                  <span className="inline-flex flex-wrap items-center gap-2 font-medium">
-                    <Icon icon={group.icon} name={group.name} />
-                    {group.name}
-                    <Tags tags={group.tags} />
-                  </span>
-                  {group.note ? <div className="text-muted text-[13px]">{group.note}</div> : null}
-                </div>
-              ),
-            },
-            { title: "价格", numeric: true, cell: (group) => ratioText(group.ratio) },
-            { title: "渠道", cell: (group) => channelNames(group) || <Badge tone="warn">没有渠道</Badge> },
-            {
-              title: "用户选择",
-              cell: (group) => (
-                <span className="inline-flex flex-wrap gap-1">
-                  {group.enabled ? null : <Badge tone="bad">已停用</Badge>}
-                  {group.selectable ? <Badge tone="good">允许</Badge> : <Badge>不允许</Badge>}
-                  {group.automatic ? <Badge>自动</Badge> : null}
-                </span>
-              ),
-            },
-            {
-              title: "操作",
-              numeric: true,
-              cell: (group) => (
-                <>
-                  <Button
-                    tone="quiet"
-                    aria-label={`上移 ${group.name}`}
-                    disabled={order.isPending || group.id === groups?.[0]?.id}
-                    onClick={() => shift(group, -1)}
-                  >
-                    上移
-                  </Button>
-                  <Button
-                    tone="quiet"
-                    aria-label={`下移 ${group.name}`}
-                    disabled={order.isPending || group.id === groups?.at(-1)?.id}
-                    onClick={() => shift(group, 1)}
-                  >
-                    下移
-                  </Button>
-                  <Button tone="quiet" onClick={() => setOpen({ kind: "edit", group })}>
-                    编辑
-                  </Button>
-                  <Button tone="quiet" onClick={() => setOpen({ kind: "delete", group })}>
-                    删除
-                  </Button>
-                </>
-              ),
-            },
-          ]}
+    <Page title={title} lead={lead} actions={<Button onClick={() => setOpen({})}>新建分组</Button>}>
+      {error ? <LoadError error={error} /> : null}
+      {!data && !error ? <Loading /> : null}
+      {draw && groups ? (
+        <Stage
+          label={`${groups.length} 个分组，连着 ${tags.length} 个标签和 ${channels?.length ?? 0} 个渠道`}
+          draw={draw}
+          flight={{ ms: 700, spread: 200 }}
+          className="h-[clamp(320px,50vh,480px)]"
+          onPick={(index) => groups[index] && setOpen({ group: groups[index] })}
         />
-      )}
-      {data && data.tags.length > 0 ? (
-        <Section title="标签">
-          <p className="text-muted max-w-[62ch]">
-            标签决定一类模型的调用顺序。模型名称里带有关键词，就按用户给这个标签排的顺序选择分组。
-          </p>
-          <Table
-            rows={data.tags}
-            rowKey={(tag) => tag.name}
-            empty=""
-            columns={[
-              { title: "标签", cell: (tag) => <Badge>{tag.name}</Badge> },
-              { title: "模型名称关键词", cell: (tag) => tag.keywords.join("、") },
-              {
-                title: "操作",
-                numeric: true,
-                cell: (tag) => (
-                  <>
-                    <Button tone="quiet" aria-label={`编辑 ${tag.name}`} onClick={() => setOpen({ kind: "tag", tag })}>
-                      编辑
-                    </Button>
-                    <Button
-                      tone="quiet"
-                      aria-label={`删除 ${tag.name}`}
-                      onClick={() => setOpen({ kind: "untag", tag })}
-                    >
-                      删除
-                    </Button>
-                  </>
-                ),
-              },
-            ]}
-          />
-        </Section>
       ) : null}
-      {open?.kind === "create" ? <EditGroup onClose={close} /> : null}
-      {open?.kind === "edit" ? <EditGroup group={open.group} onClose={close} /> : null}
-      {open?.kind === "delete" ? (
-        <FormDialog
-          title={`删除分组“${open.group.name}”`}
-          submit="删除分组"
-          done="分组已删除"
-          danger
-          onSubmit={() => actions.deleteGroup(open.group.id)}
-          onClose={close}
-        >
-          <p>选了它的密钥会改用自己的下一个分组。如果没有下一个，这些密钥就无法调用模型。渠道不受影响。</p>
-        </FormDialog>
-      ) : null}
-      {open?.kind === "tag" ? <EditTag tag={open.tag} onClose={close} /> : null}
-      {open?.kind === "untag" ? (
-        <FormDialog
-          title={`删除标签“${open.tag.name}”`}
-          submit="删除标签"
-          done="标签已删除"
-          danger
-          onSubmit={() => actions.deleteTag(open.tag.name)}
-          onClose={close}
-        >
-          <p>它会从所有分组上移除，用户给它排的顺序不再生效。</p>
-        </FormDialog>
+      {groups && groups.length > 0 ? <Rows groups={groups} channels={channels} onOpen={setOpen} /> : null}
+      {tags.length > 0 ? <TagPanel tags={tags} /> : null}
+      {open ? (
+        <GroupSheet group={open.group} channels={channels ?? []} tags={tags} onClose={() => setOpen(null)} />
       ) : null}
     </Page>
   );
 }
 
-const switches = [
-  ["enabled", "启用"],
-  ["selectable", "允许用户选择（可以在“用户与余额”里给个别用户例外）"],
-  ["automatic", "自动：密钥没有选分组时也使用它"],
-] as const;
-
-function EditGroup({ group, onClose }: { group?: Group; onClose: () => void }) {
-  const [name, setName] = useState(group?.name ?? "");
-  const [icon, setIcon] = useState(group?.icon ?? "");
-  const [note, setNote] = useState(group?.note ?? "");
-  const [ratio, setRatio] = useState(String(group?.ratio ?? 1));
-  const [tags, setTags] = useState(group?.tags.join("，") ?? "");
-  const [channels, setChannels] = useState<readonly string[]>(group?.channels ?? []);
-  const [flags, setFlags] = useState({
-    enabled: group?.enabled ?? true,
-    selectable: group?.selectable ?? true,
-    automatic: group?.automatic ?? false,
-  });
-  const available = useQuery(queries.channels()).data;
-  const save = () => {
-    const form = {
-      name: name.trim(),
-      icon: icon.trim(),
-      note: note.trim(),
-      ratio: Number(ratio),
-      channels: [...channels],
-      tags: words(tags),
-      ...flags,
-    };
-    return group ? actions.updateGroup({ id: group.id, ...form }) : actions.createGroup(form);
-  };
-  return (
-    <FormDialog
-      title={group ? `编辑分组“${group.name}”` : "新建分组"}
-      submit={group ? "保存" : "新建分组"}
-      done={group ? "分组已保存" : "分组已新建"}
-      onSubmit={save}
-      onClose={onClose}
-    >
-      <TextField
-        label="名称"
-        hint="用户能看到名称和图标，由你决定要不要写供应商。"
-        required
-        maxLength={60}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-      />
-      <IconField value={icon} name={name || "分组"} onChange={setIcon} />
-      <TextField
-        label="说明（可选）"
-        hint="用户选择分组时能看到。"
-        maxLength={300}
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
-      />
-      <TextField
-        label="价格倍率"
-        hint={`官方价 $1 的请求，用户支付 $${Number((Number(ratio) || 0).toFixed(4))}（不算供应商加价）。`}
-        type="number"
-        min="0"
-        max="1000"
-        step="any"
-        required
-        value={ratio}
-        onChange={(event) => setRatio(event.target.value)}
-      />
-      {ratio !== "" && Number(ratio) === 0 ? <Notice tone="warn">倍率是 0，用户使用这个分组完全免费。</Notice> : null}
-      <TextField
-        label="标签（可选）"
-        hint="多个标签用逗号分开，例如：claude，gpt。"
-        value={tags}
-        onChange={(event) => setTags(event.target.value)}
-      />
-      <fieldset>
-        <legend className="mb-1.5 font-medium">渠道</legend>
-        {available?.length === 0 ? <p className="text-muted">还没有渠道，可以先保存，以后再选。</p> : null}
-        <div className="max-h-40 overflow-y-auto">
-          {available?.map((channel) => (
-            <label key={channel.id} className="flex items-center gap-2 py-1">
-              <input
-                type="checkbox"
-                checked={channels.includes(channel.id)}
-                onChange={(event) =>
-                  setChannels(
-                    event.target.checked ? [...channels, channel.id] : channels.filter((id) => id !== channel.id),
-                  )
-                }
-              />
-              {channel.name}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      <div>
-        {switches.map(([flag, text]) => (
-          <label key={flag} className="flex items-center gap-2 py-1">
-            <input
-              type="checkbox"
-              checked={flags[flag]}
-              onChange={(event) => setFlags({ ...flags, [flag]: event.target.checked })}
-            />
-            {text}
-          </label>
-        ))}
-      </div>
-    </FormDialog>
+function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly Channel[]) {
+  const shown = groups.slice(0, MOST_GROUPS);
+  const used = tags.filter((tag) => shown.some((group) => group.tags.includes(tag.name))).slice(0, MOST_CHANNELS);
+  const behind = channels
+    .filter((channel) => shown.some((group) => group.channels.includes(channel.id)))
+    .slice(0, MOST_CHANNELS);
+  return groupMap(
+    used.map(({ name }) => ({ name, label: <Badge>{name}</Badge> })),
+    shown.map((group) => ({
+      ...group,
+      open: group.selectable,
+      label: (
+        <span className="inline-flex max-w-full items-center gap-2">
+          <Icon icon={group.icon} name={group.name} size="sm" className="bg-card! max-md:hidden" />
+          <b className="text-foreground truncate font-semibold">{group.name}</b>
+          <span className="max-md:hidden">{ratioText(group.ratio)}</span>
+        </span>
+      ),
+      tip: `${group.name}，${ratioText(group.ratio)}，${
+        !group.enabled ? "已停用" : group.selectable ? "用户可以选" : "用户看不到"
+      }`,
+    })),
+    behind.map((channel) => ({
+      id: channel.id,
+      enabled: channel.enabled,
+      label: (
+        <span className="inline-flex max-w-full items-center gap-2">
+          <Icon icon={channel.icon} name={channel.name} size="sm" className="bg-card! max-md:hidden" />
+          <b className={cn("truncate font-semibold", channel.enabled && "text-foreground")}>{channel.name}</b>
+        </span>
+      ),
+    })),
   );
 }
 
-function EditTag({ tag, onClose }: { tag: Tag; onClose: () => void }) {
-  const [keywords, setKeywords] = useState(tag.keywords.join("，"));
+/** Rows glide to their new places when the order changes. */
+function useGlide(order: string) {
+  const list = useRef<HTMLUListElement>(null);
+  const before = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const now = new Map<string, number>();
+    for (const row of list.current?.children ?? []) {
+      const { id } = (row as HTMLElement).dataset;
+      if (!id) continue;
+      const top = (row as HTMLElement).offsetTop;
+      now.set(id, top);
+      const last = before.current.get(id);
+      if (last !== undefined && last !== top && !field.calm)
+        row.animate([{ translate: `0 ${last - top}px` }, { translate: "0 0" }], {
+          duration: 480,
+          easing: "cubic-bezier(.16,1,.3,1)",
+        });
+    }
+    before.current = now;
+  }, [order]);
+  return list;
+}
+
+function Rows({
+  groups,
+  channels,
+  onOpen,
+}: {
+  groups: readonly Group[];
+  channels: readonly Channel[] | undefined;
+  onOpen: (open: { group: Group }) => void;
+}) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const work = useQuery(queries.groupWork("all", undefined)).data;
+  const fail = (problem: Error) => toast(`操作失败：${problem.message}`);
+  const order = useMutation({
+    mutationFn: (ids: readonly string[]) => actions.orderGroups(ids),
+    onError: fail,
+    onSettled: () => client.invalidateQueries({ queryKey: ["groups"] }),
+  });
+  const save = useMutation({
+    mutationFn: (group: Group) => actions.updateGroup(group),
+    onError: fail,
+    onSettled: () => client.invalidateQueries(),
+  });
+  const ids = order.isPending ? order.variables : groups.map((group) => group.id);
+  const sorted = ids.flatMap((id) => groups.find((group) => group.id === id) ?? []);
+  const list = useGlide(ids.join());
   return (
-    <FormDialog
-      title={`标签“${tag.name}”的关键词`}
-      submit="保存"
-      done="标签已保存"
-      disabled={words(keywords).length === 0}
-      onSubmit={() => actions.saveTag({ name: tag.name, keywords: words(keywords) })}
-      onClose={onClose}
-    >
-      <TextField
-        label="模型名称关键词"
-        hint="名称里带有任意一个关键词的模型都算，不区分大小写。多个用逗号分开。"
-        required
-        value={keywords}
-        onChange={(event) => setKeywords(event.target.value)}
-      />
-    </FormDialog>
+    <ul ref={list}>
+      {sorted.map((stored, index) => {
+        const group = save.isPending && save.variables.id === stored.id ? save.variables : stored;
+        const names = group.channels.map((id) => channels?.find((channel) => channel.id === id)?.name ?? "未知渠道");
+        const done = work?.find((item) => item.group === group.id);
+        const flip = (name: "selectable" | "automatic", text: string) => (
+          <label className="flex items-center gap-2.5 text-sm">
+            <Switch
+              checked={group[name]}
+              disabled={save.isPending}
+              aria-label={`${text}：${group.name}`}
+              onCheckedChange={(on) => save.mutate({ ...stored, [name]: on })}
+            />
+            {text}
+          </label>
+        );
+        return (
+          <li
+            key={group.id}
+            data-id={group.id}
+            aria-label={group.name}
+            className="grid min-h-[92px] grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 border-t py-3.5 leading-snug lg:grid-cols-[40px_minmax(0,1.3fr)_84px_minmax(0,1.3fr)_auto_auto]"
+          >
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-10"
+              aria-label={`${group.name} 上移`}
+              disabled={index === 0 || order.isPending}
+              onClick={() =>
+                order.mutate(
+                  move(
+                    groups.map(({ id }) => id),
+                    index,
+                    index - 1,
+                  ),
+                )
+              }
+            >
+              <Glyph mark="up" size={15} />
+            </Button>
+            <div className={cn("flex min-w-0 items-center gap-3.5", !group.enabled && "opacity-50")}>
+              <Icon icon={group.icon} name={group.name} size="lg" />
+              <span className="min-w-0">
+                <b className="block truncate font-semibold">{group.name}</b>
+                <span className="text-muted-foreground block truncate text-sm">{group.note || "没有说明"}</span>
+              </span>
+            </div>
+            <b className="text-brand text-[19px] font-semibold max-lg:text-right">{ratioText(group.ratio)}</b>
+            <div className="min-w-0 max-lg:col-span-3">
+              <span className="flex flex-wrap items-center gap-1.5">
+                {group.enabled ? null : <Badge tone="bad">已停用</Badge>}
+                {done?.down ? <Badge tone="bad">现在连不上</Badge> : null}
+                <Tags tags={group.tags} />
+              </span>
+              <span className={cn("block truncate text-sm", names.length > 0 && "text-muted-foreground")}>
+                {names.length > 0 ? names.join("，") : <Badge tone="warn">还没有渠道</Badge>}
+              </span>
+              {done ? (
+                <span className="text-muted-foreground block text-sm">近 7 天回答 {count(done.answered)} 次</span>
+              ) : null}
+            </div>
+            <div className="flex gap-x-5 gap-y-2 max-lg:col-span-2 lg:flex-col">
+              {flip("selectable", "允许用户选")}
+              {flip("automatic", "参与自动")}
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              aria-label={`设置 ${group.name}`}
+              className="max-lg:col-start-3 max-lg:justify-self-end"
+              onClick={() => onOpen({ group: stored })}
+            >
+              设置
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function TagPanel({ tags }: { tags: readonly Tag[] }) {
+  const models = useQuery(queries.models()).data;
+  const names = useMemo(() => [...new Set(models?.map((model) => model.name))].sort(), [models]);
+  return (
+    <Panel title="标签对应哪些模型">
+      <p className="text-muted-foreground -mt-2 mb-3 max-w-[64ch]">
+        模型名称里包含其中一个词，就按用户给这个标签排的分组顺序调用。多个词用逗号分开，不区分大小写。
+      </p>
+      <ul>
+        {tags.map((tag) => (
+          <TagRow key={`${tag.name}:${tag.keywords.join()}`} tag={tag} names={names} />
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function TagRow({ tag, names }: { tag: Tag; names: readonly string[] }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const stored = tag.keywords.join("，");
+  const [text, setText] = useState(stored);
+  const typed = words(text);
+  const hits = names.filter((name) => covers(typed, name));
+  const save = useMutation({
+    mutationFn: () => actions.saveTag({ name: tag.name, keywords: typed }),
+    onSuccess: async () => {
+      toast(`标签 ${tag.name} 已保存`);
+      await client.invalidateQueries();
+    },
+    onError: (error) => toast(`没有保存：${error.message}`),
+  });
+  const changed = typed.join() !== tag.keywords.join();
+  return (
+    <li>
+      <form
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 border-t py-3 lg:grid-cols-[110px_minmax(0,300px)_minmax(0,1fr)_auto]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (changed && typed.length > 0) save.mutate();
+        }}
+      >
+        <span>
+          <Badge>{tag.name}</Badge>
+        </span>
+        <span className="max-lg:col-span-2 max-lg:row-start-2">
+          <Input
+            aria-label={`${tag.name} 的关键词`}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            aria-invalid={typed.length === 0}
+          />
+        </span>
+        <span className="text-muted-foreground min-w-0 truncate text-sm max-lg:col-span-2" title={hits.join("，")}>
+          {typed.length === 0 ? "至少填一个词" : hits.length > 0 ? hits.join("，") : "没有匹配的模型"}
+        </span>
+        <span className="flex justify-end max-lg:col-start-2 max-lg:row-start-1">
+          {changed ? (
+            <Button type="submit" size="sm" busy={save.isPending} disabled={typed.length === 0}>
+              保存
+            </Button>
+          ) : (
+            <SureButton
+              label={`删除标签 ${tag.name}`}
+              sure="确认删除"
+              onSure={async () => {
+                await actions.deleteTag(tag.name);
+                await client.invalidateQueries();
+                toast(`标签 ${tag.name} 已删除`);
+              }}
+            />
+          )}
+        </span>
+      </form>
+    </li>
   );
 }

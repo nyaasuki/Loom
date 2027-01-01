@@ -1,12 +1,18 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { useDeferredValue, useState } from "react";
-import { actions, type Key, queries } from "@/lib/data";
-import { userLabel } from "@/lib/format";
-import { Badge, Button, Input, Page } from "@/ui/basics";
-import { PagedTable } from "@/ui/table";
-import { useToast } from "@/ui/toast";
-import { CreateKey, DeleteKey, EditKey, keyDetails, keyName } from "../key-parts";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
+import { actions, type Key, queries, teamOf } from "@/lib/data";
+import { count, userLabel } from "@/lib/format";
+import { useLive } from "@/lib/live.ts";
+import { Page } from "@/ui/basics";
+import { Loading, LoadError, Pages } from "@/ui/table";
+import { useGroups } from "../group-parts";
+import { CreateKey, EditKey, KeyRow, lightWay, nameOfKey, refreshKeys } from "../key-parts";
+import { useGo } from "../line";
 import { UserFilter } from "./user-filter";
 
 const route = getRouteApi("/shell/admin/keys");
@@ -17,87 +23,105 @@ export function AdminKeys() {
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Key | null>(null);
-  const [deleting, setDeleting] = useState<Key | null>(null);
   const needle = useDeferredValue(search.trim());
+  const openLine = useGo("all");
+  const { groups } = useGroups(true);
+  const { data, error } = useQuery({
+    ...queries.keys({ page, userId: user, search: needle }),
+    placeholderData: keepPreviousData,
+  });
+  const loose = useQuery(queries.overview()).data?.gaps.ownerless_keys ?? 0;
+  useLive("all", 1, (item) => {
+    if (item.key)
+      lightWay(
+        item.key,
+        item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
+      );
+  });
   return (
     <Page
-      title="密钥"
-      lead="绑定用户的密钥从该用户的余额扣费。没有绑定用户的密钥不受余额限制。"
+      title="密钥从用户的余额扣费。"
+      lead={loose > 0 ? `现在有 ${count(loose)} 个没有绑定用户，它们的花费不从任何人扣除。` : "每个密钥都绑定了用户。"}
       actions={
-        <Button tone="primary" onClick={() => setCreating(true)}>
-          创建密钥
-        </Button>
+        <>
+          <Input
+            type="search"
+            aria-label="搜索密钥"
+            placeholder="搜索密钥名称"
+            boxClassName="w-64 max-md:w-full"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+          />
+          <Button onClick={() => setCreating(true)}>新建密钥</Button>
+        </>
       }
     >
-      {user ? <UserFilter user={user} to="/admin/keys" /> : null}
-      <Input
-        type="search"
-        aria-label="搜索密钥"
-        placeholder="搜索密钥名称"
-        className="max-w-xs"
-        value={search}
-        onChange={(event) => {
-          setSearch(event.target.value);
-          setPage(1);
-        }}
-      />
-      <PagedTable
-        query={queries.keys({ page, userId: user, search: needle })}
-        page={page}
-        onPage={setPage}
-        rows={(data) => data.keys}
-        total={(data) => data.total_count ?? 0}
-        rowKey={(item) => item.token}
-        empty={needle ? "没有匹配的密钥。" : "还没有密钥。"}
-        columns={[
-          keyName,
-          {
-            title: "用户",
-            cell: (item) =>
-              item.user?.user_email ??
-              item.user?.user_alias ??
-              userLabel(item.user_id) ?? <Badge tone="warn">未绑定</Badge>,
-          },
-          ...keyDetails(true),
-          {
-            title: "操作",
-            numeric: true,
-            cell: (item) => (
-              <>
-                <Button tone="quiet" onClick={() => setEditing(item)}>
-                  编辑
-                </Button>
-                <BlockButton item={item} />
-                <Button tone="quiet" onClick={() => setDeleting(item)}>
-                  删除
-                </Button>
-              </>
-            ),
-          },
-        ]}
-      />
-      {creating ? <CreateKey forUser={{ initial: user ?? "" }} onClose={() => setCreating(false)} /> : null}
+      <UserFilter user={user ?? ""} to="/admin/keys" />
+      {error ? <LoadError error={error} /> : null}
+      {!data && !error ? <Loading /> : null}
+      {data && data.keys.length === 0 ? (
+        <p className="text-muted-foreground border-t py-10">{needle ? "没有匹配的密钥。" : "还没有密钥。"}</p>
+      ) : null}
+      <ul>
+        {data?.keys.map((item, index) => (
+          <KeyRow
+            key={item.token}
+            item={item}
+            index={index}
+            owner={<Owner item={item} />}
+            groups={groups}
+            scope={teamOf(item) ? `team:${teamOf(item)}` : "all"}
+            onEdit={() => setEditing(item)}
+          >
+            <BlockSwitch item={item} />
+          </KeyRow>
+        ))}
+      </ul>
+      <Pages page={page} total={data?.total_count ?? 0} onPage={setPage} />
+      {creating ? (
+        <CreateKey forUser={{ initial: user ?? "" }} onLine={openLine} onClose={() => setCreating(false)} />
+      ) : null}
       {editing ? <EditKey target={editing} onClose={() => setEditing(null)} /> : null}
-      {deleting ? <DeleteKey target={deleting} onClose={() => setDeleting(null)} /> : null}
     </Page>
   );
 }
 
-function BlockButton({ item }: { item: Key }) {
+function Owner({ item }: { item: Key }) {
+  const team = teamOf(item);
+  if (team)
+    return (
+      <Link to="/admin/teams/$id" params={{ id: team }} className="hover:text-foreground underline underline-offset-4">
+        团队密钥
+      </Link>
+    );
+  return (
+    item.user?.user_alias ??
+    item.user?.user_email ??
+    userLabel(item.user_id) ?? <span className="text-destructive">没有绑定用户</span>
+  );
+}
+
+function BlockSwitch({ item }: { item: Key }) {
   const client = useQueryClient();
   const toast = useToast();
   const blocked = item.blocked === true;
   const toggle = useMutation({
     mutationFn: () => actions.setKeyBlocked(item.token, !blocked),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["keys"] });
+      await refreshKeys(client);
       toast(blocked ? "密钥已启用" : "密钥已停用");
     },
     onError: (error) => toast(`操作失败：${error.message}`),
   });
   return (
-    <Button tone="quiet" busy={toggle.isPending} onClick={() => toggle.mutate()}>
-      {blocked ? "启用" : "停用"}
-    </Button>
+    <Switch
+      aria-label={`启用${nameOfKey(item)}`}
+      checked={toggle.isPending ? blocked : !blocked}
+      disabled={toggle.isPending}
+      onCheckedChange={() => toggle.mutate()}
+    />
   );
 }

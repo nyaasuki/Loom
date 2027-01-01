@@ -7,10 +7,12 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { currentSession } from "./lib/session.ts";
+import { type TeamTab, teamTabs } from "./lib/team-tabs.ts";
 import { Login } from "./pages/login";
-import { Shell } from "./shell";
+import { Ground } from "./layout/ground.tsx";
+import { Shell } from "./layout/shell.tsx";
 
-const root = createRootRoute({ component: Outlet });
+const root = createRootRoute({ component: Ground });
 
 const login = createRoute({ getParentRoute: () => root, path: "/login", component: Login });
 
@@ -18,6 +20,19 @@ const register = createRoute({
   getParentRoute: () => root,
   path: "/register",
   component: lazy(() => import("./pages/register"), "Register"),
+});
+
+const forgotPassword = createRoute({
+  getParentRoute: () => root,
+  path: "/forgot-password",
+  component: lazy(() => import("./pages/reset-password"), "ForgotPassword"),
+});
+
+/** The link in the mail leads here, with the token behind the #. */
+const resetPassword = createRoute({
+  getParentRoute: () => root,
+  path: "/reset-password",
+  component: lazy(() => import("./pages/reset-password"), "ResetPassword"),
 });
 
 const firstPassword = createRoute({
@@ -42,13 +57,47 @@ const shell = createRoute({
 
 const user = <P extends string>(path: P) => ({ getParentRoute: () => shell, path }) as const;
 
+const teamTab = (search: Record<string, unknown>): { tab?: TeamTab } => {
+  const tab = teamTabs.find((other) => other === search.tab);
+  return tab ? { tab } : {};
+};
+
 const userPages = [
   createRoute({ ...user("/"), component: lazy(() => import("./pages/user/overview"), "UserOverview") }),
   createRoute({ ...user("/keys"), component: lazy(() => import("./pages/user/keys"), "UserKeys") }),
+  createRoute({ ...user("/keys/$token"), component: lazy(() => import("./pages/user/key-line"), "UserKeyLine") }),
+  createRoute({
+    ...user("/teams"),
+    beforeLoad: () => {
+      // Administrators manage every team in their own console.
+      if (currentSession()?.isAdmin) throw redirect({ to: "/admin/teams" });
+    },
+    component: lazy(() => import("./pages/user/teams"), "UserTeams"),
+  }),
+  createRoute({
+    ...user("/teams/$id"),
+    validateSearch: teamTab,
+    component: lazy(() => import("./pages/user/teams"), "UserTeam"),
+  }),
+  createRoute({
+    ...user("/teams/$id/keys/$token"),
+    component: lazy(() => import("./pages/user/teams"), "UserTeamKey"),
+  }),
   createRoute({ ...user("/models"), component: lazy(() => import("./pages/user/models"), "UserModels") }),
   createRoute({ ...user("/chat"), component: lazy(() => import("./pages/user/chat"), "Chat") }),
-  createRoute({ ...user("/usage"), component: lazy(() => import("./pages/user/usage"), "UserUsage") }),
-  createRoute({ ...user("/ledger"), component: lazy(() => import("./pages/user/ledger"), "UserLedger") }),
+  createRoute({ ...user("/logs"), component: lazy(() => import("./pages/user/logs"), "UserLogs") }),
+  createRoute({
+    ...user("/ledger"),
+    // Stripe sends people back here with the payment's id.
+    validateSearch: (search: Record<string, unknown>): { payment?: string; cancelled?: boolean } => ({
+      ...(typeof search.payment === "string" ? { payment: search.payment } : {}),
+      ...(search.cancelled ? { cancelled: true } : {}),
+    }),
+    component: lazy(() => import("./pages/user/ledger"), "UserLedger"),
+  }),
+  createRoute({ ...user("/ranking"), component: lazy(() => import("./pages/user/ranking"), "UserRanking") }),
+  createRoute({ ...user("/guide"), component: lazy(() => import("./pages/user/guide"), "Guide") }),
+  createRoute({ ...user("/news"), component: lazy(() => import("./pages/user/news"), "News") }),
   createRoute({ ...user("/account"), component: lazy(() => import("./pages/user/account"), "Account") }),
 ] as const;
 
@@ -74,6 +123,20 @@ const adminPages = [
     validateSearch: forUser,
     component: lazy(() => import("./pages/admin/keys"), "AdminKeys"),
   }),
+  createRoute({
+    ...page("/keys/$token"),
+    component: lazy(() => import("./pages/admin/key-line"), "AdminKeyLine"),
+  }),
+  createRoute({ ...page("/teams"), component: lazy(() => import("./pages/admin/teams"), "Teams") }),
+  createRoute({
+    ...page("/teams/$id"),
+    validateSearch: teamTab,
+    component: lazy(() => import("./pages/admin/teams"), "AdminTeam"),
+  }),
+  createRoute({
+    ...page("/teams/$id/keys/$token"),
+    component: lazy(() => import("./pages/admin/teams"), "AdminTeamKey"),
+  }),
   createRoute({ ...page("/codes"), component: lazy(() => import("./pages/admin/codes"), "Codes") }),
   createRoute({ ...page("/channels"), component: lazy(() => import("./pages/admin/channels"), "Channels") }),
   createRoute({ ...page("/groups"), component: lazy(() => import("./pages/admin/groups"), "Groups") }),
@@ -86,6 +149,14 @@ const adminPages = [
     validateSearch: forUser,
     component: lazy(() => import("./pages/admin/logs"), "AdminLogs"),
   }),
+  createRoute({ ...page("/ranking"), component: lazy(() => import("./pages/admin/ranking"), "AdminRanking") }),
+  createRoute({ ...page("/notices"), component: lazy(() => import("./pages/admin/notices"), "Notices") }),
+  createRoute({
+    ...page("/announcements"),
+    component: lazy(() => import("./pages/admin/announcements"), "Announcements"),
+  }),
+  createRoute({ ...page("/payments"), component: lazy(() => import("./pages/admin/payments"), "AdminPayments") }),
+  createRoute({ ...page("/operations"), component: lazy(() => import("./pages/admin/operations"), "Operations") }),
   createRoute({
     ...page("/ledger"),
     validateSearch: forUser,
@@ -93,13 +164,15 @@ const adminPages = [
   }),
 ] as const;
 
-const notFound = () => <p className="p-8">没有这个页面。请从左侧导航重新进入。</p>;
+const notFound = () => <p className="py-12">没有这个页面。请从导航重新进入。</p>;
 
 export const router = createRouter({
   routeTree: root.addChildren([
     login,
     register,
     firstPassword,
+    forgotPassword,
+    resetPassword,
     shell.addChildren([...userPages, admin.addChildren([...adminPages])]),
   ]),
   basepath: "/loom",

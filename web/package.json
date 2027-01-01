@@ -14,11 +14,21 @@
   },
   "dependencies": {
     "@fontsource-variable/figtree": "5.2.8",
+    "@fontsource-variable/geist": "6.0.2",
+    "@fontsource-variable/noto-sans-sc": "6.0.2",
+    "@fontsource-variable/source-serif-4": "6.0.3",
+    "@fontsource/noto-serif-sc": "6.0.2",
     "@lobehub/icons-static-svg": "1.107.0",
     "@tanstack/react-query": "5.100.7",
     "@tanstack/react-router": "1.172.1",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "radix-ui": "1.10.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "tailwind-merge": "3.7.3",
     "zod": "4.6.7"
   },
   "devDependencies": {

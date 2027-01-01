@@ -1,344 +1,290 @@
+/** Channels: where requests go, and what happens when one of them fails. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { actions, type Channel, queries } from "@/lib/data";
-import { count } from "@/lib/format";
-import { Badge, Button, Field, Notice, Page, TextField } from "@/ui/basics";
-import { Dialog, FormDialog } from "@/ui/dialog";
-import { Icon, IconField } from "@/ui/icon";
-import { LoadError, Table } from "@/ui/table";
-import { useToast } from "@/ui/toast";
-import { asLimit, limitText } from "../pickers";
-import { TestButton } from "./model-parts";
+import { useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/checks";
+import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
+import { Stage } from "@/dots/stage.tsx";
+import { useEvery } from "@/dots/use-field.ts";
+import { cn } from "@/lib/cn.ts";
+import { actions, type Channel, queries, type Request } from "@/lib/data";
+import { count, spaced } from "@/lib/format";
+import { useLive } from "@/lib/live.ts";
+import { Hops, network, type Post } from "@/pictures/network.tsx";
+import { Badge, Page } from "@/ui/basics";
+import { Icon } from "@/ui/icon";
+import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
+import { Loading, LoadError } from "@/ui/table";
+import { ChannelSheet } from "./channel-sheet";
+import { providerText } from "./providers.ts";
 
-type Open = { kind: "create" } | { kind: "edit" | "models" | "delete"; id: string } | null;
+const EVERY = "";
+const MOST = 10;
+const inOrder = (a: Channel, b: Channel) => a.rules.priority - b.rules.priority || b.rules.weight - a.rules.weight;
 
 export function Channels() {
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<{ id: string | null; tab?: "models" } | null>(null);
   const { data, error } = useQuery(queries.channels());
   const groups = useQuery(queries.groups()).data?.items;
-  const close = () => setOpen(null);
-  const chosen = open && "id" in open ? data?.find((channel) => channel.id === open.id) : undefined;
-  const groupsOf = (channel: Channel) => groups?.filter((group) => group.channels.includes(channel.id)) ?? [];
+  const channels = useMemo(() => data?.toSorted(inOrder), [data]);
+  const chosen = open?.id ? data?.find((channel) => channel.id === open.id) : undefined;
   return (
-    <Page
-      title="渠道"
-      lead="渠道是模型接口的来源。几个渠道提供同一个模型时，先用优先级数字小的，失败后自动换下一个。用户看不到渠道，只能看到分组。"
-      actions={
-        <Button tone="primary" onClick={() => setOpen({ kind: "create" })}>
-          添加渠道
-        </Button>
-      }
-    >
-      {error ? (
-        <LoadError error={error} />
+    <>
+      {channels && channels.length > 0 ? (
+        <Network channels={channels} onAdd={() => setOpen({ id: null })} />
       ) : (
-        <Table
-          rows={data}
-          rowKey={(channel) => channel.id}
-          empty="还没有渠道。添加一个供应商账号，再给它添加模型。"
-          columns={[
-            {
-              title: "渠道",
-              cell: (channel) => (
-                <div className="flex items-center gap-3">
-                  <Icon icon={channel.icon} name={channel.name} />
-                  <div>
-                    <div className="font-medium">{channel.name}</div>
-                    <div className="text-muted text-[13px]">{channel.provider}</div>
-                  </div>
-                </div>
-              ),
-            },
-            {
-              title: "状态",
-              cell: ({ enabled }) => (enabled ? <Badge tone="good">启用</Badge> : <Badge tone="bad">已停用</Badge>),
-            },
-            {
-              title: "分组",
-              cell: (channel) =>
-                groupsOf(channel)
-                  .map((group) => group.name)
-                  .join("、") || (groups ? <Badge tone="warn">不在任何分组，用户用不到</Badge> : null),
-            },
-            { title: "优先级", numeric: true, cell: ({ rules }) => rules.priority },
-            { title: "权重", numeric: true, cell: ({ rules }) => rules.weight },
-            {
-              title: "模型",
-              numeric: true,
-              cell: (channel) => (
-                <Button tone="quiet" onClick={() => setOpen({ kind: "models", id: channel.id })}>
-                  {count(channel.models.length)} 个模型
-                </Button>
-              ),
-            },
-            {
-              title: "操作",
-              numeric: true,
-              cell: (channel) => (
-                <>
-                  <Button tone="quiet" onClick={() => setOpen({ kind: "edit", id: channel.id })}>
-                    编辑
-                  </Button>
-                  <EnableButton channel={channel} />
-                  <Button tone="quiet" onClick={() => setOpen({ kind: "delete", id: channel.id })}>
-                    删除
-                  </Button>
-                </>
-              ),
-            },
-          ]}
-        />
-      )}
-      {open?.kind === "create" ? <EditChannel onClose={close} /> : null}
-      {open?.kind === "edit" && chosen ? <EditChannel channel={chosen} onClose={close} /> : null}
-      {open?.kind === "models" && chosen ? <ChannelModels channel={chosen} onClose={close} /> : null}
-      {open?.kind === "delete" && chosen ? (
-        <FormDialog
-          title={`删除渠道“${chosen.name}”`}
-          submit="删除渠道"
-          done="渠道已删除"
-          danger
-          onSubmit={() => actions.deleteChannel(chosen.id)}
-          onClose={close}
+        <Page
+          title={data ? "还没有渠道。" : "渠道。"}
+          lead={data ? "渠道是模型接口的来源。添加一个供应商账号，再给它添加模型。" : "正在读取。"}
+          actions={<Button onClick={() => setOpen({ id: null })}>添加渠道</Button>}
         >
-          <p>
-            它的 {count(chosen.models.length)} 个模型和保存的供应商密钥会一起删除，不能恢复。分组会保留，但不再使用它。
-          </p>
-        </FormDialog>
+          {error ? <LoadError error={error} /> : data ? null : <Loading />}
+        </Page>
+      )}
+      <ul className="mt-6">
+        {channels?.map((channel, index) => (
+          <ChannelRow
+            key={channel.id}
+            channel={channel}
+            index={index}
+            groups={groups?.filter((group) => group.channels.includes(channel.id)).map((group) => group.name)}
+            onOpen={(tab) => setOpen({ id: channel.id, tab })}
+          />
+        ))}
+      </ul>
+      {open && (open.id === null || chosen) ? (
+        <ChannelSheet
+          key={open.id ?? "new"}
+          channel={chosen}
+          start={open.tab}
+          onMade={(id) => setOpen({ id, tab: "models" })}
+          onClose={() => setOpen(null)}
+        />
       ) : null}
+    </>
+  );
+}
+
+/** A channel whose last three requests all failed is shown as down. */
+function failing(latest: readonly Request[] | null): ReadonlySet<string> {
+  const seen = new Map<string, boolean[]>();
+  for (const request of latest ?? [])
+    for (const step of request.steps.toReversed())
+      if (step.channel && step.result !== "skipped")
+        seen.set(step.channel, [...(seen.get(step.channel) ?? []), step.result === "failed"]);
+  return new Set([...seen].filter(([, bad]) => bad.length >= 3 && bad.slice(0, 3).every(Boolean)).map(([id]) => id));
+}
+
+/** The order in which one request would try the channels, drawn by weight among equals. */
+function rehearse(channels: readonly Channel[], broken: ReadonlySet<string>, turn: number) {
+  const legs: { id: string; bad: boolean }[] = [];
+  let rest = channels.filter((channel) => channel.enabled);
+  while (rest.length > 0 && legs.length < 4) {
+    const tier = rest.filter((channel) => channel.rules.priority === rest[0]!.rules.priority);
+    let at = ((turn * 0.618) % 1) * tier.reduce((sum, channel) => sum + channel.rules.weight, 0);
+    const next = tier.find((channel) => (at -= channel.rules.weight) < 0) ?? tier[0]!;
+    legs.push({ id: next.id, bad: broken.has(next.id) });
+    if (!broken.has(next.id)) break;
+    rest = rest.filter((channel) => channel !== next);
+  }
+  return legs;
+}
+
+function Network({ channels, onAdd }: { channels: readonly Channel[]; onAdd: () => void }) {
+  const [model, setModel] = useState(EVERY);
+  const [supposed, setSupposed] = useState<ReadonlySet<string>>(new Set());
+  const hops = useRef<Hops>(null);
+  hops.current ??= new Hops();
+  const turn = useRef(0);
+  const version = useIconDots(channels);
+  const names = [...new Set(channels.flatMap((channel) => channel.models.map((item) => item.name)))].sort();
+  const serving = useMemo(
+    () => channels.filter((channel) => model === EVERY || channel.models.some((item) => item.name === model)),
+    [channels, model],
+  );
+  const shown = serving.slice(0, MOST);
+  const trying = supposed.size > 0;
+  const latest = useLive("all", 60, (request) => {
+    if (trying || (model !== EVERY && request.model !== model)) return;
+    hops.current?.send(
+      request.steps.flatMap((step) =>
+        step.channel && step.result !== "skipped" ? [{ id: step.channel, bad: step.result === "failed" }] : [],
+      ),
+    );
+  });
+  useEvery(720, () => {
+    if (trying) hops.current?.send(rehearse(serving, supposed, turn.current++));
+  });
+  const real = failing(latest);
+  const down = trying ? supposed : real;
+  const facts = [...down].sort().join();
+  const draw = useMemo(
+    () => {
+      const posts = shown.map((channel): Post => {
+        const state = !channel.enabled ? "off" : down.has(channel.id) ? "down" : "up";
+        const tier = serving.filter((other) => other.enabled && other.rules.priority === channel.rules.priority);
+        const share = channel.rules.weight / tier.reduce((sum, other) => sum + other.rules.weight, 0);
+        const order = `优先级 ${channel.rules.priority}${
+          model !== EVERY && tier.length > 1 ? `，分到 ${Math.round(share * 100)}%` : ""
+        }`;
+        const note =
+          state === "off" ? (
+            "已停用"
+          ) : state === "down" ? (
+            <i className="text-destructive not-italic">{trying ? "假设坏了" : "最近 3 次都失败"}</i>
+          ) : (
+            order
+          );
+        return { id: channel.id, name: channel.name, outline: iconDots(channel), state, note };
+      });
+      return network(posts, hops.current!);
+    },
+    // facts stands for the set of channels that are down.
+    [serving, facts, trying, model, version],
+  );
+  const telling = tell(serving, down, trying, model);
+  const clear = () => {
+    hops.current!.packets = [];
+  };
+  return (
+    <Page title={telling.title} lead={telling.lead} actions={<Button onClick={onAdd}>添加渠道</Button>}>
+      <Stage label={`${telling.title}${telling.lead}`} draw={draw} flight={{ ms: 700, spread: 200 }} />
+      <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-2.5">
+        <Select
+          label="看哪个模型"
+          className="min-h-11 max-w-72"
+          value={model}
+          options={[{ value: EVERY, text: "全部模型" }, ...names.map((name) => ({ value: name, text: name }))]}
+          onChange={(next) => {
+            clear();
+            setSupposed(new Set());
+            setModel(next);
+          }}
+        />
+        {model !== EVERY && serving.length > 0 ? (
+          <>
+            <span>假设它坏了会怎样</span>
+            <span className="flex flex-wrap gap-2">
+              {serving
+                .filter((channel) => channel.enabled)
+                .map((channel) => (
+                  <Chip
+                    key={channel.id}
+                    tone="destructive"
+                    pressed={supposed.has(channel.id)}
+                    onPress={(on) => {
+                      clear();
+                      setSupposed((before) => {
+                        const next = new Set(before);
+                        if (on) next.add(channel.id);
+                        else next.delete(channel.id);
+                        return next;
+                      });
+                    }}
+                  >
+                    {channel.name}
+                  </Chip>
+                ))}
+            </span>
+          </>
+        ) : (
+          <span>选一个模型，可以试试某个渠道坏了会怎样。</span>
+        )}
+        {serving.length > MOST ? <span>图里只画前 {MOST} 个渠道。</span> : null}
+      </div>
     </Page>
   );
 }
 
-function EnableButton({ channel }: { channel: Channel }) {
+function tell(channels: readonly Channel[], down: ReadonlySet<string>, trying: boolean, model: string) {
+  const on = channels.filter((channel) => channel.enabled);
+  const bad = on.filter((channel) => down.has(channel.id));
+  const [next] = on.filter((channel) => !down.has(channel.id));
+  const what = model === EVERY ? "" : `${model} 的`;
+  if (on.length === 0) return { title: `${what}渠道都停用了。`, lead: "用户现在调用不到，打开下面的开关就能恢复。" };
+  if (bad.length === 0)
+    return {
+      title: `${what ? `${what}请求有` : ""}${count(on.length)} 个渠道${what ? "可走" : "在用"}。`,
+      lead: "优先级数字小的先用，同一级按权重分流，失败就换下一个。",
+    };
+  const names = bad.map((channel) => channel.name).join("、");
+  const start = trying ? `假设${spaced(names)}坏了。` : `${names} 最近一直失败。`;
+  if (!next) return { title: start, lead: "请求会换到备用模型，没有设置备用模型时，用户会看到失败原因。" };
+  return {
+    title: start,
+    lead:
+      model === EVERY ? "提供同一个模型的其他渠道会自动接手。" : `请求自动换到${spaced(next.name)}，用户照常收到回答。`,
+  };
+}
+
+function ChannelRow({
+  channel,
+  index,
+  groups,
+  onOpen,
+}: {
+  channel: Channel;
+  index: number;
+  groups: readonly string[] | undefined;
+  onOpen: (tab?: "models") => void;
+}) {
   const client = useQueryClient();
   const toast = useToast();
   const toggle = useMutation({
-    mutationFn: () => actions.setChannelEnabled(channel.id, !channel.enabled),
-    onSuccess: async () => {
-      await client.invalidateQueries();
-      toast(channel.enabled ? "渠道已停用" : "渠道已启用");
-    },
+    mutationFn: (enabled: boolean) => actions.setChannelEnabled(channel.id, enabled),
+    onSuccess: (_, enabled) => toast(enabled ? `${channel.name} 已启用` : `${channel.name} 已停用`),
     onError: (error) => toast(`操作失败：${error.message}`),
+    onSettled: () => client.invalidateQueries(),
   });
+  const enabled = toggle.isPending ? toggle.variables : channel.enabled;
+  const { priority, weight, rpm, timeout } = channel.rules;
   return (
-    <Button tone="quiet" busy={toggle.isPending} onClick={() => toggle.mutate()}>
-      {channel.enabled ? "停用" : "启用"}
-    </Button>
-  );
-}
-
-const limits = [
-  ["rpm", "每分钟请求数", "1"],
-  ["tpm", "每分钟 tokens", "1"],
-  ["timeout", "超时（秒）", "1"],
-  ["cooldown", "失败后暂停（秒）", "0"],
-] as const;
-
-const common = ["openai", "anthropic", "gemini", "azure", "bedrock", "deepseek", "openrouter", "xai", "mistral"];
-
-function EditChannel({ channel, onClose }: { channel?: Channel; onClose: () => void }) {
-  const [name, setName] = useState(channel?.name ?? "");
-  const [icon, setIcon] = useState(channel?.icon ?? "");
-  const [provider, setProvider] = useState(channel?.provider ?? "openai");
-  const [key, setKey] = useState("");
-  const [address, setAddress] = useState(channel?.address ?? "");
-  const [priority, setPriority] = useState(String(channel?.rules.priority ?? 1));
-  const [weight, setWeight] = useState(String(channel?.rules.weight ?? 1));
-  const [caps, setCaps] = useState(() => ({
-    rpm: limitText(channel?.rules.rpm ?? null),
-    tpm: limitText(channel?.rules.tpm ?? null),
-    timeout: limitText(channel?.rules.timeout ?? null),
-    cooldown: limitText(channel?.rules.cooldown ?? null),
-  }));
-  const save = () => {
-    const form = {
-      name: name.trim(),
-      icon: icon.trim(),
-      ...(key ? { key } : {}),
-      ...(address.trim() ? { address: address.trim() } : {}),
-      rules: {
-        priority: Number(priority),
-        weight: Number(weight),
-        rpm: asLimit(caps.rpm),
-        tpm: asLimit(caps.tpm),
-        timeout: asLimit(caps.timeout),
-        cooldown: asLimit(caps.cooldown),
-      },
-    };
-    return channel
-      ? actions.updateChannel(channel.id, form)
-      : actions.createChannel({ ...form, provider: provider.trim() });
-  };
-  return (
-    <FormDialog
-      title={channel ? `编辑渠道“${channel.name}”` : "添加渠道"}
-      submit={channel ? "保存" : "添加渠道"}
-      done={channel ? "渠道已保存" : "渠道已添加"}
-      onSubmit={save}
-      onClose={onClose}
+    <li
+      aria-label={channel.name}
+      style={{ "--i": Math.min(index, 12) }}
+      className="rise grid min-h-[86px] grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2.5 border-t py-3.5 leading-snug lg:grid-cols-[48px_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto_auto]"
     >
-      <TextField label="名称" required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
-      <IconField value={icon} name={name || "渠道"} onChange={setIcon} />
-      {channel ? null : (
-        <>
-          <TextField
-            label="供应商"
-            hint="填 LiteLLM 的供应商代号，添加后不能修改。兼容 OpenAI 的中转服务填 openai。"
-            required
-            list="loom-providers"
-            value={provider}
-            onChange={(event) => setProvider(event.target.value)}
-          />
-          <datalist id="loom-providers">
-            {common.map((item) => (
-              <option key={item} value={item} />
-            ))}
-          </datalist>
-        </>
-      )}
-      <TextField
-        label="供应商密钥"
-        hint={channel?.key_hint ? "留空则继续使用已保存的密钥。" : "加密保存在代理数据库里，之后不再显示。"}
-        type="password"
-        autoComplete="off"
-        required={!channel && !address.trim()}
-        value={key}
-        onChange={(event) => setKey(event.target.value)}
-      />
-      <TextField
-        label="接口地址（可选）"
-        hint="只有自建或中转服务需要填写。"
-        type="url"
-        value={address}
-        onChange={(event) => setAddress(event.target.value)}
-      />
-      <div className="grid grid-cols-2 gap-4">
-        <TextField
-          label="优先级"
-          hint="1 最先用。"
-          type="number"
-          min="1"
-          max="100"
-          required
-          value={priority}
-          onChange={(event) => setPriority(event.target.value)}
-        />
-        <TextField
-          label="权重"
-          hint="优先级相同时按比例分流。"
-          type="number"
-          min="1"
-          max="1000"
-          required
-          value={weight}
-          onChange={(event) => setWeight(event.target.value)}
-        />
-        {limits.map(([rule, label, min]) => (
-          <TextField
-            key={rule}
-            label={label}
-            type="number"
-            min={min}
-            placeholder={rule === "rpm" || rule === "tpm" ? "不限" : "默认"}
-            value={caps[rule]}
-            onChange={(event) => setCaps({ ...caps, [rule]: event.target.value })}
-          />
-        ))}
+      <Icon icon={channel.icon} name={channel.name} size="lg" className={cn(!enabled && "opacity-45")} />
+      <div className={cn("min-w-0 transition-opacity", !enabled && "opacity-45")}>
+        <b className="block truncate font-semibold">{channel.name}</b>
+        <span className="text-muted-foreground block truncate text-sm">{providerText(channel.provider)}</span>
       </div>
-    </FormDialog>
-  );
-}
-
-/** One model per line: the name users call, and after "=" the provider's name when it differs. */
-const modelLines = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [name = "", ...target] = line.split("=").map((part) => part.trim());
-      return { name, target: target.join("=") || name };
-    });
-
-function ChannelModels({ channel, onClose }: { channel: Channel; onClose: () => void }) {
-  const client = useQueryClient();
-  const toast = useToast();
-  const [text, setText] = useState("");
-  const add = useMutation({
-    mutationFn: () => actions.addChannelModels(channel.id, modelLines(text)),
-    onSuccess: () => {
-      setText("");
-      toast("模型已添加");
-    },
-    onSettled: () => client.invalidateQueries(),
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => actions.deleteModel(id),
-    onSuccess: () => toast("模型已移除"),
-    onSettled: () => client.invalidateQueries(),
-  });
-  const error = add.error ?? remove.error;
-  return (
-    <Dialog title={`“${channel.name}”的模型`} wide onClose={onClose}>
-      <div className="flex flex-col gap-5">
-        <div className="max-h-72 overflow-y-auto">
-          <Table
-            rows={channel.models}
-            rowKey={(model) => model.id}
-            empty="还没有模型。"
-            columns={[
-              { title: "名称", cell: (model) => model.name },
-              { title: "供应商模型", cell: (model) => model.target },
-              {
-                title: "操作",
-                numeric: true,
-                cell: (model) => (
-                  <>
-                    <TestButton model={model} />
-                    {model.editable ? (
-                      <Button tone="quiet" disabled={remove.isPending} onClick={() => remove.mutate(model.id)}>
-                        移除
-                      </Button>
-                    ) : null}
-                  </>
-                ),
-              },
-            ]}
-          />
-        </div>
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            add.mutate();
-          }}
-        >
-          <Field
-            label="添加模型"
-            hint="一行一个。用户调用的名称和供应商的不同时，写成“名称 = 供应商模型”。不同渠道用相同的名称，才能互相切换。"
-          >
-            {(id) => (
-              <textarea
-                id={id}
-                rows={4}
-                required
-                placeholder={"gpt-4o\nclaude-sonnet = claude-sonnet-4-5"}
-                className="border-line bg-raised w-full rounded-md border px-3 py-2"
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-              />
-            )}
-          </Field>
-          {error ? <Notice tone="bad">{error.message}</Notice> : null}
-          <div className="flex justify-end gap-2">
-            <Button onClick={onClose}>关闭</Button>
-            <Button type="submit" tone="primary" busy={add.isPending}>
-              添加模型
-            </Button>
-          </div>
-        </form>
+      <div className={cn("min-w-0 transition-opacity max-lg:hidden", !enabled && "opacity-45")}>
+        优先级 {priority}，权重 {weight}
+        <span className="text-muted-foreground block truncate text-sm">
+          {rpm === null ? "不限速" : `每分钟 ${count(rpm)} 次`}，{timeout === null ? "默认超时" : `${timeout} 秒超时`}
+        </span>
       </div>
-    </Dialog>
+      <div className="min-w-0 max-lg:col-span-3 max-lg:row-start-2">
+        {groups?.length === 0 ? (
+          <>
+            <Badge tone="bad">没有加入分组</Badge>
+            <span className="text-muted-foreground block text-sm">用户用不到它的模型</span>
+          </>
+        ) : (
+          <>
+            <span className="text-muted-foreground block text-sm">所在分组</span>
+            <span className="block truncate">{groups?.join("，")}</span>
+          </>
+        )}
+      </div>
+      <Switch
+        className="max-lg:col-start-3 max-lg:row-start-1"
+        checked={enabled}
+        disabled={toggle.isPending}
+        aria-label={`启用 ${channel.name}`}
+        onCheckedChange={(next) => toggle.mutate(next)}
+      />
+      <div className="flex gap-2 max-lg:col-span-3 max-lg:row-start-3">
+        <Button size="sm" variant="secondary" aria-label={`${channel.name} 的模型`} onClick={() => onOpen("models")}>
+          {count(channel.models.length)} 个模型
+        </Button>
+        <Button size="sm" variant="secondary" aria-label={`设置 ${channel.name}`} onClick={() => onOpen()}>
+          设置
+        </Button>
+      </div>
+    </li>
   );
 }
