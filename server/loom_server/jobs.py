@@ -9,10 +9,10 @@ from typing import Final
 
 from fastapi import FastAPI
 
-from loom_server import accounts, checks, pricing, settings, upstream
+from loom_server import accounts, checks, notices, pricing, settings, upstream
 
 _log: Final = logging.getLogger("loom")
-_POLL_SECONDS: Final = 60
+_POLL_SECONDS: Final = int(os.getenv("LOOM_JOB_SECONDS", "60"))
 _running: Final[set[asyncio.Task[None]]] = set()
 
 _CLAIM: Final = """
@@ -39,6 +39,7 @@ async def _loop(app: FastAPI) -> None:
             continue
         await _try("price history", _record_prices)
         await _try("model tests", lambda: _check_models(app))
+        await _try("balance notices", notices.announce)
         await _try("session clean-up", _clean_up)
         await asyncio.sleep(_POLL_SECONDS)
 

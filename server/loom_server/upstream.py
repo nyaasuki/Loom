@@ -54,6 +54,21 @@ def parsed(value: object) -> object:
     return json.loads(value) if isinstance(value, str) else value
 
 
+def encrypted(secret: str) -> str:
+    from litellm.proxy.common_utils.encrypt_decrypt_utils import encrypt_value_helper
+
+    return encrypt_value_helper(secret)
+
+
+def decrypted(stored: str) -> str:
+    from litellm.proxy.common_utils.encrypt_decrypt_utils import decrypt_value_helper
+
+    secret: Final = decrypt_value_helper(stored, key="loom")
+    if secret is None:
+        raise HTTPException(500, "A stored secret cannot be read. LITELLM_SALT_KEY may have changed.")
+    return secret
+
+
 async def live_spend(user_id: str, recorded: float, granted: float | None) -> float:
     """Spend as the budget check sees it, which runs ahead of the batched writes to the user row."""
     from litellm.proxy.proxy_server import get_current_spend

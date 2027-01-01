@@ -11,6 +11,9 @@ from loom_server import (
     checks,
     groups,
     keys,
+    mail,
+    notices,
+    passwords,
     pricing,
     redeem,
     registration,
@@ -71,6 +74,12 @@ class SettingsChange(BaseModel):
 
     low_balance_threshold: float | None = Field(default=None, ge=0, le=1_000_000)
     registration: settings.Registration | None = None
+    site_url: settings.Url | None = None
+    verify_email: bool | None = None
+    notify_users: bool | None = None
+    notify_emails: tuple[settings.Email, ...] | None = Field(default=None, max_length=20)
+    webhook_url: settings.Url | None = None
+    webhook_format: settings.WebhookFormat | None = None
     model_check_hours: int | None = Field(default=None, ge=0, le=720)
 
 
@@ -111,7 +120,6 @@ Caller = Annotated[Row, Depends(current_user)]
 @router.get("/me")
 async def me(request: Request, caller: Caller) -> Row:
     user_id: Final = str(caller["user_id"])
-    threshold, own_threshold = await accounts.threshold_of(user_id)
     await accounts.note_session(request)
     return {
         "user_id": user_id,
@@ -119,8 +127,7 @@ async def me(request: Request, caller: Caller) -> Row:
         "alias": caller["user_alias"],
         "role": caller["user_role"],
         "models": caller["models"],
-        "low_balance_threshold": threshold,
-        "own_low_balance_threshold": own_threshold,
+        **await accounts.reminder(user_id),
         "balance": asdict(await balance.read_balance(user_id)),
     }
 
@@ -219,6 +226,34 @@ async def change_my_key(request: Request, caller: Caller, token: str, change: ke
 @router.get("/registration")
 async def registration_mode() -> Row:
     return {"mode": (await settings.read_settings()).registration}
+
+
+@router.get("/features")
+async def features() -> Row:
+    """What the sign-in pages should offer. Open to visitors."""
+    return {
+        "registration": (await settings.read_settings()).registration,
+        "email_code": await registration.must_verify_email(),
+        "password_reset": await mail.ready(),
+    }
+
+
+@router.post("/register/email-code")
+async def send_email_code(request: Request, asked: registration.CodeRequest) -> Row:
+    await registration.send_email_code(request, asked)
+    return {"sent": True}
+
+
+@router.post("/password/forgot")
+async def forgot_password(request: Request, asked: passwords.Forgotten) -> Row:
+    await passwords.forgot(request, asked)
+    return {"sent": True}
+
+
+@router.post("/password/reset")
+async def reset_password(wanted: passwords.NewPassword) -> Row:
+    await passwords.reset(wanted)
+    return {"changed": True}
 
 
 @router.post("/register")
@@ -335,6 +370,40 @@ async def codes(
 @router.post("/admin/codes/disable")
 async def disable_codes(_: Admin, wanted: redeem.Disabled) -> Row:
     return await redeem.disable(wanted)
+
+
+@router.get("/admin/settings")
+async def read_settings(_: Admin) -> Row:
+    return (await settings.read_settings()).model_dump(exclude={"price_sync_started"})
+
+
+@router.get("/admin/mail")
+async def mail_server(_: Admin) -> Row:
+    return await mail.shown()
+
+
+@router.put("/admin/mail")
+async def set_mail_server(_: Admin, form: mail.MailForm) -> Row:
+    await mail.save(form)
+    return await mail.shown()
+
+
+@router.delete("/admin/mail")
+async def remove_mail_server(_: Admin) -> Row:
+    await mail.forget()
+    return {"configured": False}
+
+
+@router.post("/admin/mail/test")
+async def test_mail_server(_: Admin, wanted: mail.MailTest) -> Row:
+    await mail.send(wanted.to, "测试邮件", "收到这封邮件，说明发信邮箱已经设置好了。\n")
+    return {"sent": True}
+
+
+@router.post("/admin/webhook/test")
+async def test_webhook(_: Admin) -> Row:
+    await notices.test_webhook()
+    return {"sent": True}
 
 
 @router.put("/admin/settings")

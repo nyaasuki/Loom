@@ -17,6 +17,11 @@ ON CONFLICT (user_id) DO UPDATE SET low_balance_threshold = EXCLUDED.low_balance
 RETURNING user_id
 """
 
+_SET_MAIL: Final = """
+INSERT INTO loom.user_setting (user_id, balance_mail) VALUES ($1, $2)
+ON CONFLICT (user_id) DO UPDATE SET balance_mail = EXCLUDED.balance_mail, updated_at = now() RETURNING user_id
+"""
+
 # $1 stored token, $2 user agent, $3 address
 _SEEN: Final = """
 INSERT INTO loom.console_session (token, agent, address) VALUES ($1, $2, $3)
@@ -47,6 +52,7 @@ class OwnSettings(BaseModel):
 
     alias: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] | None = None
     low_balance_threshold: Threshold | None = None
+    balance_mail: bool | None = None
 
 
 class UserThreshold(BaseModel):
@@ -56,15 +62,17 @@ class UserThreshold(BaseModel):
     low_balance_threshold: Threshold | None
 
 
-async def threshold_of(user_id: str) -> tuple[float, bool]:
-    """The amount below which a balance counts as low, and whether it is the user's own."""
+async def reminder(user_id: str) -> Row:
+    """The amount below which a balance counts as low, whether that is the user's own, and if they want mail."""
     rows: Final = await upstream.query(
-        "SELECT low_balance_threshold::float8 AS own FROM loom.user_setting WHERE user_id = $1", user_id
+        "SELECT low_balance_threshold::float8 AS own, balance_mail FROM loom.user_setting WHERE user_id = $1", user_id
     )
     own: Final = rows[0]["own"] if rows else None
-    if own is None:
-        return (await settings.read_settings()).low_balance_threshold, False
-    return float(str(own)), True
+    return {
+        "low_balance_threshold": (await settings.read_settings()).low_balance_threshold if own is None else own,
+        "own_low_balance_threshold": own is not None,
+        "balance_mail": rows[0]["balance_mail"] if rows else True,
+    }
 
 
 async def set_threshold(user_id: str, threshold: Decimal | None) -> None:
@@ -78,6 +86,8 @@ async def change_own(request: Request, user_id: str, change: OwnSettings) -> Non
         await upstream.rename_user(request.app, user_id, change.alias)
     if "low_balance_threshold" in change.model_fields_set:
         await set_threshold(user_id, change.low_balance_threshold)
+    if change.balance_mail is not None:
+        await upstream.query(_SET_MAIL, user_id, change.balance_mail)
 
 
 async def note_session(request: Request) -> None:
