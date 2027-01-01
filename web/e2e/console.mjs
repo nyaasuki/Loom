@@ -191,6 +191,7 @@ try {
     await dialog.getByLabel("有效期").selectOption("30d");
   });
   await admin.getByRole("row", { name: alias }).getByText("$3.00").waitFor();
+  await admin.getByRole("row", { name: alias }).getByText(email).waitFor();
   assert.equal((await chat(key)).status, 200, "an edited key still works");
   await changeModel(admin);
 

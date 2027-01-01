@@ -55,6 +55,7 @@ const keySchema = z.object({
   tpm_limit: num,
   created_at: text,
   last_active: text,
+  user: z.object({ user_email: text, user_alias: text }).nullish(),
 });
 export type Key = z.output<typeof keySchema>;
 
@@ -265,6 +266,7 @@ export const queries = {
             page: filter.page,
             size: PAGE_SIZE,
             return_full_object: true,
+            expand: "user",
             user_id: filter.userId,
             search: filter.search,
             sort_by: "created_at",

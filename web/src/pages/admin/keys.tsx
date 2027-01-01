@@ -51,7 +51,13 @@ export function AdminKeys() {
         empty={needle ? "没有匹配的密钥。" : "还没有密钥。"}
         columns={[
           keyName,
-          { title: "用户", cell: (item) => userLabel(item.user_id) ?? <Badge tone="warn">未绑定</Badge> },
+          {
+            title: "用户",
+            cell: (item) =>
+              item.user?.user_email ??
+              item.user?.user_alias ??
+              userLabel(item.user_id) ?? <Badge tone="warn">未绑定</Badge>,
+          },
           ...keyDetails,
           {
             title: "操作",
