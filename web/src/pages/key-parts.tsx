@@ -1,10 +1,12 @@
 /** Key creation and removal shared by both consoles. */
 import { useState } from "react";
-import { actions, type Key } from "@/lib/data";
+import { actions, type GroupChoice, type Key } from "@/lib/data";
 import { money, when } from "@/lib/format";
 import { Badge, Button, Field, Select, TextField } from "@/ui/basics";
 import { CopyField, Dialog, FormDialog } from "@/ui/dialog";
 import type { Column } from "@/ui/table";
+import { GroupChoiceField, isEmptyChoice } from "./group-parts";
+import { KeyRoute } from "./route-parts";
 import {
   asLimit,
   isIncomplete,
@@ -28,6 +30,7 @@ export function CreateKey({ forUser, onClose }: { forUser?: { initial: string };
   const [cap, setCap] = useState("");
   const [lifetime, setLifetime] = useState("");
   const [access, setAccess] = useState<ModelAccess>({ kind: "all", models: [] });
+  const [groups, setGroups] = useState<GroupChoice | null>(null);
   const [created, setCreated] = useState<string | null>(null);
 
   if (created) {
@@ -49,12 +52,13 @@ export function CreateKey({ forUser, onClose }: { forUser?: { initial: string };
       title="创建密钥"
       submit="创建密钥"
       keepOpen
-      disabled={isIncomplete(access)}
+      disabled={isIncomplete(access) || isEmptyChoice(groups)}
       onClose={onClose}
       onSubmit={async () => {
         const { key } = await actions.createKey({
           key_alias: name.trim(),
           models: access.kind === "some" ? [...access.models] : [],
+          groups,
           ...(cap ? { max_budget: Number(cap) } : {}),
           ...(lifetime ? { duration: lifetime } : {}),
           ...(forUser ? { user_id: userId } : {}),
@@ -92,13 +96,14 @@ export function CreateKey({ forUser, onClose }: { forUser?: { initial: string };
           )}
         </Field>
       </div>
-      <ModelAccessField value={access} onChange={setAccess} />
+      <GroupChoiceField value={groups} all={forUser !== undefined} onChange={setGroups} />
+      <ModelAccessField value={access} all={forUser !== undefined} onChange={setAccess} />
     </FormDialog>
   );
 }
 
-/** LiteLLM lets only administrators change an existing key. */
-export function EditKey({ target, onClose }: { target: Key; onClose: () => void }) {
+/** The owner and rate limits are left out when users edit their own keys. */
+export function EditKey({ target, own = false, onClose }: { target: Key; own?: boolean; onClose: () => void }) {
   const models = target.models ?? [];
   const [userId, setUserId] = useState(target.user_id ?? "");
   const [name, setName] = useState(target.key_alias ?? "");
@@ -107,32 +112,41 @@ export function EditKey({ target, onClose }: { target: Key; onClose: () => void 
   const [tpm, setTpm] = useState(limitText(target.tpm_limit));
   const [lifetime, setLifetime] = useState("keep");
   const [access, setAccess] = useState<ModelAccess>({ kind: models.length > 0 ? "some" : "all", models });
+  const before = target.metadata?.loom_groups ?? null;
+  const [groups, setGroups] = useState<GroupChoice | null>(before);
   return (
     <FormDialog
       title={`编辑密钥“${target.key_alias ?? target.key_name ?? "未命名"}”`}
       submit="保存"
       done="密钥已保存"
-      disabled={isIncomplete(access)}
+      disabled={isIncomplete(access) || (isEmptyChoice(groups) && !isEmptyChoice(before))}
       onClose={onClose}
-      onSubmit={() =>
-        actions.updateKey({
-          key: target.token,
+      onSubmit={async () => {
+        const change = {
           key_alias: name.trim(),
           models: access.kind === "some" ? [...access.models] : [],
           max_budget: asLimit(cap),
+          ...(lifetime === "keep" ? {} : { duration: lifetime || "-1" }),
+        };
+        if (own) return actions.updateOwnKey(target.token, { ...change, groups });
+        if (groups !== before) await actions.setKeyGroups(target.token, groups);
+        return actions.updateKey({
+          key: target.token,
+          ...change,
           rpm_limit: asLimit(rpm),
           tpm_limit: asLimit(tpm),
-          ...(lifetime === "keep" ? {} : { duration: lifetime || "-1" }),
           ...(userId && userId !== target.user_id ? { user_id: userId } : {}),
-        })
-      }
+        });
+      }}
     >
-      <UserPicker
-        value={userId}
-        none={target.user_id ? undefined : "不绑定"}
-        hint="花费从这个用户的余额扣除。没有绑定用户的密钥不受余额限制。"
-        onChange={setUserId}
-      />
+      {own ? null : (
+        <UserPicker
+          value={userId}
+          none={target.user_id ? undefined : "不绑定"}
+          hint="花费从这个用户的余额扣除。没有绑定用户的密钥不受余额限制。"
+          onChange={setUserId}
+        />
+      )}
       <TextField label="名称" required value={name} onChange={(event) => setName(event.target.value)} />
       <div className="grid grid-cols-2 gap-4">
         <TextField
@@ -157,8 +171,9 @@ export function EditKey({ target, onClose }: { target: Key; onClose: () => void 
           )}
         </Field>
       </div>
-      <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />
-      <ModelAccessField value={access} onChange={setAccess} />
+      {own ? null : <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />}
+      <GroupChoiceField value={groups} all={!own} onChange={setGroups} />
+      <ModelAccessField value={access} all={!own} onChange={setAccess} />
     </FormDialog>
   );
 }
@@ -194,8 +209,13 @@ export const keyName: Column<Key> = {
   ),
 };
 
-export const keyDetails: readonly Column<Key>[] = [
+/** all is for administrators, who see every group. */
+export const keyDetails = (all: boolean): readonly Column<Key>[] => [
   { title: "状态", cell: (item) => <KeyStatus item={item} /> },
+  {
+    title: "调用分组",
+    cell: (item) => <KeyRoute item={item} all={all} />,
+  },
   {
     title: "可用模型",
     cell: (item) => {

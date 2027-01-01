@@ -3,12 +3,13 @@ import { type Key, queries } from "@/lib/data";
 import { currentSession } from "@/lib/session.ts";
 import { Button, Page } from "@/ui/basics";
 import { PagedTable } from "@/ui/table";
-import { CreateKey, DeleteKey, keyDetails, keyName } from "../key-parts";
+import { CreateKey, DeleteKey, EditKey, keyDetails, keyName } from "../key-parts";
 
 export function UserKeys() {
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Key | null>(null);
+  const [editing, setEditing] = useState<Key | null>(null);
   const userId = currentSession()?.userId;
   return (
     <Page
@@ -30,19 +31,27 @@ export function UserKeys() {
         empty="还没有密钥。创建一个，就可以开始调用模型。"
         columns={[
           keyName,
-          ...keyDetails,
+          ...keyDetails(false),
           {
             title: "操作",
             numeric: true,
             cell: (item) => (
-              <Button tone="quiet" onClick={() => setDeleting(item)}>
-                删除
-              </Button>
+              <>
+                {item.team_id ? null : (
+                  <Button tone="quiet" onClick={() => setEditing(item)}>
+                    编辑
+                  </Button>
+                )}
+                <Button tone="quiet" onClick={() => setDeleting(item)}>
+                  删除
+                </Button>
+              </>
             ),
           },
         ]}
       />
       {creating ? <CreateKey onClose={() => setCreating(false)} /> : null}
+      {editing ? <EditKey own target={editing} onClose={() => setEditing(null)} /> : null}
       {deleting ? <DeleteKey target={deleting} onClose={() => setDeleting(null)} /> : null}
     </Page>
   );

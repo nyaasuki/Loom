@@ -1,10 +1,12 @@
 """Keeps a history of model prices. LiteLLM downloads the price table, and this records what each download changed."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 from loom_server import upstream
+from loom_server.routing import Plan
 from loom_server.upstream import CostMap, Row
 
 _FIELDS: Final = {
@@ -106,20 +108,90 @@ async def price_changes(models: tuple[str, ...] | None, page: int, page_size: in
     return {"total": rows[0]["total"] if rows else 0, "items": rows}
 
 
+@dataclass(frozen=True, slots=True)
+class Markup:
+    """A request that costs LiteLLM's price is billed at price * factor + fee."""
+
+    factor: float
+    fee: float
+
+    def price(self, cost: float | None) -> float | None:
+        return None if cost is None else cost * self.factor
+
+
+def markup_for(provider: str | None) -> Markup:
+    fee: Final = upstream.adjusted_cost(0.0, provider)
+    return Markup(factor=round(upstream.adjusted_cost(1.0, provider) - fee, 10), fee=fee)
+
+
+def offered_models(
+    models: Sequence[Mapping[str, object]], configured: Sequence[Mapping[str, object]], plan: Plan, user_id: str
+) -> tuple[dict[str, object], ...]:
+    """What each group charges. Group null stands for models outside any channel, which have no ratio."""
+    usable: Final = tuple(group for group in plan.groups.values() if plan.open_to(group, (user_id,)))
+    open_channels: Final = {channel for channel, settings in plan.channels.items() if settings.enabled}
+
+    def offers(name: object) -> tuple[dict[str, object], ...]:
+        serving: Final = tuple(entry for entry in configured if entry["name"] == name and not entry["blocked"])
+        outside: Final = tuple(entry for entry in serving if entry["channel"] not in plan.channels)
+        grouped: Final = (
+            (group, tuple(entry for entry in serving if entry["channel"] in group.channels & open_channels))
+            for group in usable
+        )
+        return (
+            *(_offer(group.id, group.ratio, group.automatic, entries) for group, entries in grouped if entries),
+            *((_offer(None, 1.0, True, outside),) if outside else ()),
+        )
+
+    return tuple(
+        {
+            "name": model["model_group"],
+            "mode": model.get("mode"),
+            "max_input_tokens": model.get("max_input_tokens"),
+            "offers": found,
+        }
+        for model in models
+        if (found := offers(model["model_group"]))
+    )
+
+
+def _offer(
+    group_id: str | None, ratio: float, automatic: bool, entries: Sequence[Mapping[str, object]]
+) -> dict[str, object]:
+    """Several channels can serve one name. The highest price is shown, so a request never costs more than that."""
+    marked: Final = tuple((Markup(**entry["markup"]), entry) for entry in entries)
+
+    def highest(column: str) -> float | None:
+        prices: Final = (markup.price(entry[column]) for markup, entry in marked)
+        return max((price * ratio for price in prices if price is not None), default=None)
+
+    return {
+        "group": group_id,
+        "automatic": automatic,
+        "input": highest("input"),
+        "output": highest("output"),
+        "fee": max(markup.fee for markup, _ in marked) * ratio,
+    }
+
+
 def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
     params: Final = entry.get("litellm_params") or {}
     info: Final = entry.get("model_info") or {}
     prices: Final = {column: _number(info.get(field)) for column, field in _FIELDS.items()}
+    provider: Final = upstream.billing_provider(params)
+    markup: Final = markup_for(provider)
     return {
         "id": info.get("id"),
         "name": entry.get("model_name"),
         "target": params.get("model"),
-        "provider": info.get("litellm_provider"),
+        "provider": provider,
+        "markup": {"factor": markup.factor, "fee": markup.fee},
         "price_key": info.get("key"),
         "editable": info.get("db_model") is True,
         "mode": info.get("mode"),
         "max_input_tokens": info.get("max_input_tokens"),
         "blocked": info.get("blocked") is True,
+        "channel": params.get("litellm_credential_name"),
         "api_base": params.get("api_base"),
         "own_price": bool(info.get("pricing_overrides")),
         "priced": any(prices.values()),

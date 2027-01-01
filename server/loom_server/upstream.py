@@ -1,17 +1,23 @@
 """The only module that imports LiteLLM internals. When an upstream upgrade breaks Loom, fix it here."""
 
 import asyncio
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Final
+from typing import Final, Literal
+from weakref import WeakKeyDictionary
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from litellm.proxy._types import LitellmUserRoles, UserAPIKeyAuth
 from litellm.proxy.auth.user_api_key_auth import user_api_key_auth
+from starlette.types import Message, Scope
 
 Row = Mapping[str, object]
+
+_inside_loom: Final[ContextVar[bool]] = ContextVar("loom_inside", default=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +75,299 @@ def unpriced_models_refused() -> bool:
     return litellm.block_requests_for_models_without_pricing is True
 
 
+def adjusted_cost(cost: float, provider: str | None) -> float:
+    """What a request of this cost is billed after LiteLLM's own discount and margin for the provider."""
+    from litellm.cost.shared.pricing_bridge import adjusted_cost as adjust
+
+    return adjust(cost, provider).cost
+
+
+def billing_provider(params: Row) -> str | None:
+    """The provider LiteLLM looks a margin up by. The price table's provider can be a finer one."""
+    import litellm
+
+    try:
+        return litellm.get_llm_provider(
+            model=str(params.get("model") or ""),
+            custom_llm_provider=params.get("custom_llm_provider"),
+            api_base=params.get("api_base"),
+        )[1]
+    except litellm.BadRequestError:
+        return None
+
+
+def providers() -> frozenset[str]:
+    import litellm
+
+    return frozenset(str(getattr(name, "value", name)) for name in litellm.provider_list)
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """A deployment the router could use. channel is None for a model outside any channel."""
+
+    id: str
+    channel: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Asked:
+    """Who asks. choices holds what the key says about its groups, and tried what failed for this request."""
+
+    users: tuple[str, ...] = ()
+    choices: tuple[object, ...] = ()
+    tried: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class Charge:
+    group: str
+    name: str
+    ratio: float
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    """One deployment that failed. model is the name users call it by."""
+
+    deployment: str
+    model: str
+    channel: str | None
+    kind: str
+    code: int | None
+    seconds: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Served:
+    deployment: str
+    model: str
+    channel: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One stop on a request's way. group is null outside any channel. deployment is for administrators."""
+
+    model: str
+    group: str | None
+    name: str | None
+    result: Literal["answered", "failed", "skipped"]
+    deployment: str | None = None
+    kind: str | None = None
+    code: int | None = None
+    seconds: float | None = None
+
+
+@dataclass(slots=True)
+class _Progress:
+    """LiteLLM reports one failure once per layer it passes, so only the first report after a pick counts."""
+
+    attempts: tuple[Attempt, ...] = ()
+    picked_at: float | None = None
+
+
+# Keyed by LiteLLM's logging object, which one request keeps through all its retries.
+_progress: Final[WeakKeyDictionary[object, _Progress]] = WeakKeyDictionary()
+
+KEY_GROUPS: Final = "loom_groups"
+_CONSOLE_TEAM: Final = "litellm-dashboard"
+# LiteLLM saves what this part of the metadata holds with the request.
+LOG_NOTES: Final = "spend_logs_metadata"
+CHARGED: Final = "loom_charge"
+TRAIL: Final = "loom_trail"
+
+
+def _asked(request: Row) -> Asked:
+    # LiteLLM keeps the caller in one of two places, and the other can hold what the caller wrote themselves.
+    # Every user and choice named in either must agree, so a made-up one can only narrow access.
+    places: Final = _places(request)
+    keys: Final = (place.get("user_api_key_metadata") for place in places)
+    failed: Final = (attempt for place in places for attempt in place.get("previous_models") or ())
+    return Asked(
+        users=tuple(str(user) for place in places if (user := place.get("user_api_key_user_id"))),
+        choices=(
+            *(key[KEY_GROUPS] for key in keys if isinstance(key, Mapping) and KEY_GROUPS in key),
+            # Console sessions have no settings of their own, so the page names the group with each request.
+            *(place[KEY_GROUPS] for place in places if KEY_GROUPS in place and _is_console(place)),
+        ),
+        tried=frozenset(
+            (
+                *(str(attempt.get("deployment_id")) for attempt in failed if isinstance(attempt, Mapping)),
+                *(request.get("_excluded_deployment_ids") or ()),
+                *(request.get("_retry_skipped_deployment_ids") or ()),
+            )
+        ),
+    )
+
+
+def _is_console(place: Row) -> bool:
+    return place.get("user_api_key_team_id") == _CONSOLE_TEAM
+
+
+def _places(request: Row) -> tuple[Row, ...]:
+    return tuple(place for name in ("metadata", "litellm_metadata") if isinstance(place := request.get(name), Mapping))
+
+
+def route_by_group(
+    pick: Callable[[Asked, str, Sequence[Candidate]], Awaitable[frozenset[str]]],
+    permits: Callable[[Asked, str, str | None], Awaitable[bool]],
+    trail: Callable[[Asked, Sequence[Attempt], str, Sequence[str | None], Served | None], tuple[Step, ...]],
+    kind_of: Callable[[type[BaseException]], str],
+    tell: Callable[[str, Sequence[Step]], None],
+) -> None:
+    """Hooks for picking a deployment, keeping track of failures, and telling users about them."""
+    import litellm
+    from litellm.integrations.custom_logger import CustomLogger
+
+    class GroupRouting(CustomLogger):
+        async def async_filter_deployments(  # type: ignore[override]
+            self, model, healthy_deployments, messages, request_kwargs=None, parent_otel_span=None
+        ):
+            log: Final = (request_kwargs or {}).get("litellm_logging_obj")
+            if log is not None:
+                _progress.setdefault(log, _Progress()).picked_at = time.monotonic()
+            candidates: Final = tuple(
+                Candidate(str(d["model_info"]["id"]), d["litellm_params"].get("litellm_credential_name"))
+                for d in healthy_deployments
+            )
+            chosen: Final = await pick(
+                _asked(request_kwargs or {}), _offered_name(healthy_deployments, model), candidates
+            )
+            return [d for d, candidate in zip(healthy_deployments, candidates, strict=True) if candidate.id in chosen]
+
+        async def async_pre_call_deployment_hook(self, kwargs, call_type):  # type: ignore[override]
+            """A request that names a deployment by its id skips the filter, and arrives only here."""
+            served: Final = _served((kwargs.get("model_info") or {}).get("id"))
+            if served is not None and not await permits(_asked(kwargs), served.model, served.channel):
+                raise HTTPException(403, "None of your groups offers this model")
+
+        async def async_post_call_failure_deployment_hook(self, request_data, exception, call_type):  # type: ignore[override]
+            log: Final = request_data.get("litellm_logging_obj")
+            served: Final = _served((request_data.get("model_info") or {}).get("id"))
+            progress: Final = None if log is None else _progress.get(log)
+            if served is None or progress is None or progress.picked_at is None:
+                return
+            seconds: Final = round(time.monotonic() - progress.picked_at, 3)
+            progress.picked_at = None
+            code: Final = getattr(exception, "status_code", None)
+            progress.attempts = (
+                *progress.attempts,
+                Attempt(
+                    served.deployment,
+                    served.model,
+                    served.channel,
+                    kind_of(type(exception)),
+                    code if isinstance(code, int) else None,
+                    seconds,
+                ),
+            )
+            steps: Final = trail(
+                _asked(request_data), progress.attempts, served.model, _channels_offering(served.model), None
+            )
+            _note((*_places(request_data), *_places(log.litellm_params or {})), {TRAIL: [asdict(s) for s in steps]})
+
+        async def async_post_call_failure_hook(  # type: ignore[override]
+            self, request_data, original_exception, user_api_key_dict, traceback_str=None
+        ):
+            notes: Final = (place.get(LOG_NOTES) or {} for place in _places(request_data))
+            known: Final = next((note[TRAIL] for note in notes if TRAIL in note), None)
+            model: Final = str(request_data.get("model"))
+            if known is None:
+                # Nothing was tried. Every group was paused, at its limit, or out of the caller's reach.
+                steps = trail(_asked(request_data), (), model, _channels_offering(model), None)
+                _note(_places(request_data), {TRAIL: [asdict(step) for step in steps]})
+            else:
+                steps = tuple(Step(**step) for step in known)
+            if not _is_admin(user_api_key_dict):
+                tell(kind_of(type(original_exception)), steps)
+
+    litellm.logging_callback_manager.add_litellm_callback(GroupRouting())
+
+
+def _offered_name(deployments: Sequence[Row], model: str) -> str:
+    return str(deployments[0].get("model_name") or model) if deployments else model
+
+
+def _note(places: Sequence[Row], notes: Row) -> None:
+    for place in places:
+        place[LOG_NOTES] = {**(place.get(LOG_NOTES) or {}), **notes}
+
+
+def _is_admin(auth: UserAPIKeyAuth) -> bool:
+    return auth.user_role in (LitellmUserRoles.PROXY_ADMIN, LitellmUserRoles.PROXY_ADMIN_VIEW_ONLY)
+
+
+def _channels_offering(model: str) -> tuple[str | None, ...]:
+    from litellm.proxy.proxy_server import llm_router
+
+    deployments: Final = (llm_router.get_model_list(model_name=model) if llm_router else None) or ()
+    return tuple(deployment["litellm_params"].get("litellm_credential_name") for deployment in deployments)
+
+
+def _served(deployment_id: str | None) -> Served | None:
+    from litellm.proxy.proxy_server import llm_router
+
+    deployment: Final = llm_router.get_deployment(deployment_id) if llm_router and deployment_id else None
+    if deployment is None:
+        return None
+    return Served(str(deployment_id), deployment.model_name, deployment.litellm_params.litellm_credential_name)
+
+
+def charge_by_group(
+    charge: Callable[[Asked, str, str | None], Charge | None],
+    trail: Callable[[Asked, Sequence[Attempt], str, Sequence[str | None], Served | None], tuple[Step, ...]],
+    highest_ratio: Callable[[Asked], float],
+) -> None:
+    """Multiplies each request's cost by the ratio of the group that answered.
+
+    LiteLLM has no hook for this. Every cost it bills, logs or puts in a header comes from this one method, which runs
+    once for each attempt with the deployment that attempt used.
+    """
+    from litellm.litellm_core_utils.litellm_logging import Logging
+    from litellm.proxy.spend_tracking import budget_reservation
+
+    computed: Final = Logging.response_cost_calculator
+    margin_to_hold: Final = budget_reservation.key_customer_cost_margin
+
+    def response_cost_calculator(self, result, *args, **kwargs):
+        # A cost stamped on the result came out of this method earlier, so its ratio is already in it.
+        stamped: Final = (getattr(result, "_hidden_params", None) or {}).get("response_cost") is not None
+        cost: Final = computed(self, result, *args, **kwargs)
+        if stamped and not kwargs.get("ignore_stamped_cost"):
+            return cost
+        params: Final = self.litellm_params or {}
+        served: Final = _served((params.get("model_info") or {}).get("id"))
+        if served is None or cost is None:
+            return cost
+        asked: Final = _asked(params)
+        progress: Final = _progress.get(self) or _Progress()
+        steps: Final = trail(asked, progress.attempts, served.model, _channels_offering(served.model), served)
+        charged: Final = charge(asked, served.model, served.channel)
+        _note(
+            _places(params),
+            {TRAIL: [asdict(step) for step in steps], **({CHARGED: asdict(charged)} if charged else {})},
+        )
+        if charged is None:
+            return cost
+        total: Final = cost * charged.ratio
+        self.cost_breakdown = {**(self.cost_breakdown or {}), "total_cost": total}
+        return total
+
+    def key_customer_cost_margin(valid_token, hierarchy):
+        """The balance to hold back while a request runs is LiteLLM's estimate plus this share of it."""
+        metadata: Final = {
+            "user_api_key_user_id": valid_token.user_id,
+            "user_api_key_metadata": valid_token.metadata or {},
+        }
+        margin: Final = margin_to_hold(valid_token, hierarchy) or 0.0
+        return (1 + margin) * highest_ratio(_asked({"metadata": metadata})) - 1
+
+    Logging.response_cost_calculator = response_cost_calculator
+    Logging._response_cost_calculator = response_cost_calculator
+    budget_reservation.key_customer_cost_margin = key_customer_cost_margin
+
+
 def cost_map() -> CostMap | None:
     import litellm
     from litellm.litellm_core_utils.get_model_cost_map import (
@@ -115,8 +414,12 @@ async def _call_as_proxy(app: FastAPI, method: str, path: str, **kwargs: object)
 
 async def _call(app: FastAPI, method: str, path: str, headers: Mapping[str, str], **kwargs: object) -> httpx.Response:
     transport: Final = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://loom.internal", timeout=60) as client:
-        response: Final = await client.request(method, path, headers=headers, **kwargs)
+    marked: Final = _inside_loom.set(True)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://loom.internal", timeout=60) as client:
+            response: Final = await client.request(method, path, headers=headers, **kwargs)
+    finally:
+        _inside_loom.reset(marked)
     if response.is_error:
         raise HTTPException(response.status_code, _error_detail(response))
     return response
@@ -129,6 +432,54 @@ async def create_user(app: FastAPI, user_id: str, email: str) -> None:
 
 async def delete_user(app: FastAPI, user_id: str) -> None:
     await _call_as_proxy(app, "POST", "/user/delete", json={"user_ids": [user_id]})
+
+
+async def deployments(app: FastAPI) -> Sequence[Row]:
+    return (await _call_as_proxy(app, "GET", "/v1/model/info")).json()["data"]
+
+
+async def request_logs(app: FastAPI, query: Row) -> Row:
+    return (await _call_as_proxy(app, "GET", "/spend/logs/v2", params=query)).json()
+
+
+async def daily_activity(app: FastAPI, query: Row) -> Row:
+    return (await _call_as_proxy(app, "GET", "/user/daily/activity/aggregated", params=query)).json()
+
+
+def called_by_loom() -> bool:
+    return _inside_loom.get()
+
+
+async def may_see_sources(scope: Scope) -> bool:
+    """Requests LiteLLM turns away count as allowed, so that it answers them in its own way."""
+
+    async def no_body() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    request: Final = Request(scope, no_body)
+    credential: Final = request.headers.get("x-litellm-api-key") or request.headers.get("authorization") or ""
+    try:
+        auth: Final = await user_api_key_auth(request, api_key=credential)
+    except Exception:
+        return True
+    return _is_admin(auth)
+
+
+async def update_key(app: FastAPI, token: str, change: Row) -> None:
+    await _call_as_proxy(app, "POST", "/key/update", json={"key": token, **change})
+
+
+async def from_console(request: Request) -> bool:
+    """Whether the caller signed in, as opposed to using a key that an application holds."""
+    from litellm.proxy.utils import hash_token
+
+    credential: Final = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    rows: Final = await query(
+        'SELECT 1 AS found FROM "LiteLLM_VerificationToken" WHERE token = $1 AND team_id = $2',
+        hash_token(credential),
+        "litellm-dashboard",
+    )
+    return bool(rows)
 
 
 async def check_password(password: str) -> None:

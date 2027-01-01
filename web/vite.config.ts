@@ -23,6 +23,11 @@ export default defineConfig({
   base: "/loom/",
   plugins: [react(), tailwindcss(), gzipAssets],
   resolve: { alias: { "@": join(import.meta.dirname, "src") } },
-  build: { outDir, emptyOutDir: true },
+  build: {
+    outDir,
+    emptyOutDir: true,
+    // Brand icons load only where they are shown, instead of growing the script.
+    assetsInlineLimit: (path) => (path.includes("icons-static-svg") ? false : undefined),
+  },
   server: { proxy: { "^/(?!loom/(?!api/))": proxyUrl } },
 });

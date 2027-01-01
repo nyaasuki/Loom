@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { errorMessage, translate } from "./api.ts";
+import { z } from "zod";
+import { errorMessage, stream, translate } from "./api.ts";
 import { csv } from "./csv.ts";
 import { daysIn, lastDays, money, perMillion } from "./format.ts";
+import { move, sharedTags, tagOrder, without, words } from "./groups.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
 import { parseSession } from "./session.ts";
 
@@ -58,4 +60,56 @@ test("exported text is quoted and cannot run as a formula", () => {
     ]),
     '"a,b","say ""hi"""\r\n\'=1+1,-2',
   );
+});
+
+test("a stream survives events split across packets and reports a late failure", async (context) => {
+  const encoder = new TextEncoder();
+  const packets = [
+    'data: {"n":1}\r\n\r\nda',
+    'ta: {"n":2}\n\n: keep-alive\n\n',
+    'data: {"error":{"message":"lost"}}\n\n',
+  ];
+  const body = new ReadableStream({
+    start(controller) {
+      for (const packet of packets) controller.enqueue(encoder.encode(packet));
+      controller.close();
+    },
+  });
+  Object.assign(globalThis, { document: { cookie: "" } });
+  context.mock.method(globalThis, "fetch", async () => new Response(body));
+  const seen: number[] = [];
+  await assert.rejects(async () => {
+    for await (const { n } of stream("/", z.object({ n: z.number() }), {})) seen.push(n);
+  }, /lost/);
+  assert.deepEqual(seen, [1, 2]);
+});
+
+test("a tag orders its own groups and leaves the others in the general order", () => {
+  const groups = [
+    { id: "a", tags: ["claude", "gpt"] },
+    { id: "b", tags: ["claude"] },
+    { id: "c", tags: ["claude", "gpt"] },
+    { id: "d", tags: ["gpt"] },
+  ];
+  const choice = { groups: ["a", "b", "c"], tags: { claude: ["c", "gone"] } };
+  assert.deepEqual(sharedTags(choice, groups), ["claude", "gpt"]);
+  assert.deepEqual(sharedTags({ groups: ["b", "d"], tags: {} }, groups), []);
+  assert.deepEqual(tagOrder(choice, "claude", groups), ["c", "a", "b"]);
+  assert.deepEqual(tagOrder(choice, "gpt", groups), ["a", "c"]);
+  assert.deepEqual(without({ groups: ["a", "c"], tags: { claude: ["c"], gpt: ["c", "a"] } }, "c"), {
+    groups: ["a"],
+    tags: { gpt: ["a"] },
+  });
+});
+
+test("moving and splitting lists", () => {
+  assert.deepEqual(move(["a", "b", "c"], 2, 0), ["c", "a", "b"]);
+  assert.deepEqual(move(["a", "b"], 0, -1), ["a", "b"]);
+  assert.deepEqual(words("claude， gpt、gpt,, 便宜 "), ["claude", "gpt", "便宜"]);
+});
+
+test("failures keep the groups they name", () => {
+  const message = "Too many requests right now. Try again shortly. Groups: 低价 (500), 稳定 (not tried)";
+  assert.equal(translate(message), "现在请求太多，请稍后再试。分组情况：低价 (500)，稳定（未尝试）");
+  assert.equal(translate("The model took too long to answer."), "模型回答超时。");
 });
