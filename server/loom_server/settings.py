@@ -1,15 +1,18 @@
 import json
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from loom_server import upstream
+
+Registration = Literal["closed", "code", "open"]
 
 
 class LoomSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     low_balance_threshold: float = Field(default=1.0, ge=0, le=1_000_000)
+    registration: Registration = "closed"
     price_sync_started: bool = False
 
 

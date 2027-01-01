@@ -1,16 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { queries } from "@/lib/data";
+import { useState } from "react";
+import { actions, queries } from "@/lib/data";
 import { money } from "@/lib/format";
 import { BalanceBand } from "@/ui/balance-band";
-import { Notice, Page } from "@/ui/basics";
+import { Button, Notice, Page, TextField } from "@/ui/basics";
+import { FormDialog } from "@/ui/dialog";
 import { LoadError } from "@/ui/table";
 import { SpendTrend } from "../usage-parts";
 
 export function UserOverview() {
   const { data: me, error } = useQuery(queries.me());
+  const [redeeming, setRedeeming] = useState(false);
   return (
-    <Page title="概览">
+    <Page
+      title="概览"
+      actions={me?.balance.limited ? <Button onClick={() => setRedeeming(true)}>使用兑换码</Button> : null}
+    >
+      {redeeming ? <Redeem onClose={() => setRedeeming(false)} /> : null}
       {error ? <LoadError error={error} /> : null}
       <section aria-label="余额" className="min-h-36">
         {me ? (
@@ -40,8 +47,31 @@ export function UserOverview() {
   );
 }
 
+function Redeem({ onClose }: { onClose: () => void }) {
+  const [code, setCode] = useState("");
+  return (
+    <FormDialog
+      title="使用兑换码"
+      submit="兑换"
+      done="兑换成功，金额已进入余额"
+      onSubmit={() => actions.redeem(code.trim())}
+      onClose={onClose}
+    >
+      <TextField
+        label="兑换码"
+        placeholder="XXXX-XXXX-XXXX-XXXX"
+        autoComplete="off"
+        autoFocus
+        required
+        value={code}
+        onChange={(event) => setCode(event.target.value)}
+      />
+    </FormDialog>
+  );
+}
+
 function BalanceWarning({ available, threshold }: { available: number | null; threshold: number }) {
   if (available === null || available >= threshold) return null;
-  if (available <= 0) return <Notice tone="bad">余额已用完，新的请求会被拒绝。请联系管理员充值。</Notice>;
-  return <Notice tone="warn">余额低于 {money(threshold)}，用完后请求会被拒绝。请联系管理员充值。</Notice>;
+  if (available <= 0) return <Notice tone="bad">余额已用完，新的请求会被拒绝。请使用兑换码，或联系管理员充值。</Notice>;
+  return <Notice tone="warn">余额低于 {money(threshold)}，用完后请求会被拒绝。请使用兑换码，或联系管理员充值。</Notice>;
 }

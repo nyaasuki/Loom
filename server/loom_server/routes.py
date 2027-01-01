@@ -4,7 +4,7 @@ from typing import Annotated, Final, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from loom_server import balance, pricing, settings, upstream
+from loom_server import balance, pricing, redeem, registration, settings, upstream
 from loom_server.upstream import Row, call_as, require_admin
 
 router: Final = APIRouter(prefix="/loom/api", tags=["loom"])
@@ -49,7 +49,14 @@ SELECT count(*)::int AS keys FROM "LiteLLM_VerificationToken" WHERE user_id IS N
 class SettingsChange(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    low_balance_threshold: float = Field(ge=0, le=1_000_000)
+    low_balance_threshold: float | None = Field(default=None, ge=0, le=1_000_000)
+    registration: settings.Registration | None = None
+
+
+class Code(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: str = Field(min_length=1, max_length=100)
 
 
 class PriceSchedule(BaseModel):
@@ -83,7 +90,7 @@ async def me(caller: Caller) -> Row:
 @router.get("/me/ledger")
 async def my_ledger(
     caller: Caller,
-    kind: balance.Kind | None = None,
+    kind: balance.EntryKind | None = None,
     since: AwareDatetime | None = None,
     until: AwareDatetime | None = None,
     page: Page = 1,
@@ -91,6 +98,22 @@ async def my_ledger(
 ) -> Row:
     wanted: Final = balance.LedgerFilter(user_id=str(caller["user_id"]), kind=kind, since=since, until=until)
     return _without_operator(await balance.ledger(wanted, page, page_size))
+
+
+@router.post("/me/redeem")
+async def redeem_code(caller: Caller, body: Code) -> Row:
+    entry: Final = await redeem.redeem(str(caller["user_id"]), body.code)
+    return {"amount": entry["amount"], "balance_after": entry["balance_after"]}
+
+
+@router.get("/registration")
+async def registration_mode() -> Row:
+    return {"mode": (await settings.read_settings()).registration}
+
+
+@router.post("/register")
+async def register(request: Request, account: registration.NewAccount) -> Row:
+    return await registration.register(request, account)
 
 
 def _without_operator(page: Row) -> Row:
@@ -147,7 +170,7 @@ async def change_balance(
 async def ledger(
     _: Admin,
     user_id: str | None = None,
-    kind: balance.Kind | None = None,
+    kind: balance.EntryKind | None = None,
     since: AwareDatetime | None = None,
     until: AwareDatetime | None = None,
     page: Page = 1,
@@ -157,10 +180,34 @@ async def ledger(
     return await balance.ledger(wanted, page, page_size)
 
 
+@router.get("/admin/codes/batches")
+async def code_batches(_: Admin, page: Page = 1, page_size: PageSize = 20) -> Row:
+    return await redeem.batches(page, page_size)
+
+
+@router.post("/admin/codes/batches")
+async def create_code_batch(operator: Admin, batch: redeem.NewBatch) -> Row:
+    return await redeem.create_batch(batch, operator)
+
+
+@router.get("/admin/codes")
+async def codes(
+    _: Admin, batch_id: int, status: redeem.Status = "all", page: Page = 1, page_size: PageSize = 20
+) -> Row:
+    return await redeem.codes_in(batch_id, status, page, page_size)
+
+
+@router.post("/admin/codes/disable")
+async def disable_codes(_: Admin, wanted: redeem.Disabled) -> Row:
+    return await redeem.disable(wanted)
+
+
 @router.put("/admin/settings")
 async def update_settings(_: Admin, change: SettingsChange) -> Row:
-    await settings.write_setting("low_balance_threshold", change.low_balance_threshold)
-    return change.model_dump()
+    changed: Final = change.model_dump(exclude_none=True)
+    for key, value in changed.items():
+        await settings.write_setting(key, value)
+    return changed
 
 
 @router.get("/admin/models")

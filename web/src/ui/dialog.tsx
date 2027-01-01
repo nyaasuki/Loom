@@ -4,7 +4,17 @@ import { Button, Notice } from "./basics";
 import { useToast } from "./toast";
 
 /** Mounted only while open, so its state starts fresh every time. */
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({
+  title,
+  wide = false,
+  onClose,
+  children,
+}: {
+  title: string;
+  wide?: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   return (
@@ -12,7 +22,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       ref={ref}
       aria-label={title}
       onClose={onClose}
-      className="bg-surface text-ink w-[min(28rem,calc(100vw-2rem))] rounded-lg p-6 shadow-2xl"
+      className={`bg-surface text-ink rounded-lg p-6 shadow-2xl ${wide ? "w-[min(44rem,calc(100vw-2rem))]" : "w-[min(28rem,calc(100vw-2rem))]"}`}
     >
       <h2 className="mb-4 text-lg font-semibold">{title}</h2>
       {children}

@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { actions } from "@/lib/data";
+import { actions, queries } from "@/lib/data";
 import { currentSession, forgetSession } from "@/lib/session.ts";
 import { Button, Notice, TextField } from "@/ui/basics";
 
@@ -30,6 +30,7 @@ export function Login() {
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
   const client = useQueryClient();
+  const registration = useQuery(queries.registration()).data?.mode ?? "closed";
   const login = useMutation({
     mutationFn: async () => {
       forgetSession();
@@ -72,6 +73,11 @@ export function Login() {
           登录
         </Button>
         <p className="text-muted">忘记密码时，请联系管理员重设。</p>
+        {registration === "closed" ? null : (
+          <Link to="/register" className="text-indigo self-start">
+            没有账号，去注册
+          </Link>
+        )}
       </form>
     </SignedOutPage>
   );

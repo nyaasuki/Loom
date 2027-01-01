@@ -1,5 +1,6 @@
 """The only module that imports LiteLLM internals. When an upstream upgrade breaks Loom, fix it here."""
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -102,12 +103,61 @@ async def call_as(request: Request, method: str, path: str, **kwargs: object) ->
     credential: Final = {
         name: value for name in ("authorization", "x-litellm-api-key") if (value := request.headers.get(name))
     }
-    transport: Final = httpx.ASGITransport(app=request.app)
+    return await _call(request.app, method, path, credential, **kwargs)
+
+
+async def _call_as_proxy(app: FastAPI, method: str, path: str, **kwargs: object) -> httpx.Response:
+    """For work nobody is signed in for. Never pass on a path or a field that the visitor chose freely."""
+    from litellm.proxy.proxy_server import master_key
+
+    return await _call(app, method, path, {"authorization": f"Bearer {master_key}"}, **kwargs)
+
+
+async def _call(app: FastAPI, method: str, path: str, headers: Mapping[str, str], **kwargs: object) -> httpx.Response:
+    transport: Final = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://loom.internal", timeout=60) as client:
-        response: Final = await client.request(method, path, headers=credential, **kwargs)
+        response: Final = await client.request(method, path, headers=headers, **kwargs)
     if response.is_error:
         raise HTTPException(response.status_code, _error_detail(response))
     return response
+
+
+async def create_user(app: FastAPI, user_id: str, email: str) -> None:
+    user: Final = {"user_id": user_id, "user_email": email, "user_role": "internal_user", "max_budget": 0}
+    await _call_as_proxy(app, "POST", "/user/new", json={**user, "auto_create_key": False})
+
+
+async def delete_user(app: FastAPI, user_id: str) -> None:
+    await _call_as_proxy(app, "POST", "/user/delete", json={"user_ids": [user_id]})
+
+
+async def check_password(password: str) -> None:
+    from litellm.proxy.auth.password_policy import validate_password_not_breached, validate_password_policy
+    from litellm.proxy.proxy_server import general_settings
+
+    validate_password_policy(password, general_settings)
+    await validate_password_not_breached(password, general_settings)
+
+
+async def set_own_password(user_id: str, password: str) -> None:
+    """LiteLLM's endpoint treats a password as set by an administrator and forces a change at the next login."""
+    from litellm.proxy.utils import hash_password
+
+    await query(
+        'UPDATE "LiteLLM_UserTable" SET password = $2, password_reset_required = false WHERE user_id = $1 '
+        "RETURNING user_id",
+        user_id,
+        await asyncio.to_thread(hash_password, password),
+    )
+
+
+def client_address(request: Request) -> str:
+    """Trusts X-Forwarded-For only when LiteLLM's use_x_forwarded_for setting says so."""
+    from litellm.proxy.auth.auth_utils import get_request_ip_address
+    from litellm.proxy.proxy_server import general_settings
+
+    forwarded: Final = general_settings.get("use_x_forwarded_for") is True
+    return get_request_ip_address(request, use_x_forwarded_for=forwarded) or "unknown"
 
 
 def _error_detail(response: httpx.Response) -> object:
