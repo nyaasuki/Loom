@@ -1,58 +1,151 @@
-import { useState } from "react";
-import { type Key, queries } from "@/lib/data";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Glyph } from "@/dots/glyph.tsx";
+import { Meter } from "@/dots/meter.tsx";
+import { type Key, type OfferedGroup, queries } from "@/lib/data";
+import { count, when } from "@/lib/format";
+import { useLive } from "@/lib/live.ts";
 import { currentSession } from "@/lib/session.ts";
-import { Button, Page } from "@/ui/basics";
-import { PagedTable } from "@/ui/table";
-import { CreateKey, DeleteKey, EditKey, keyDetails, keyName } from "../key-parts";
+import { Page } from "@/ui/basics";
+import { Loading, LoadError, Pages } from "@/ui/table";
+import { useGroups } from "../group-parts";
+import {
+  capOf,
+  CreateKey,
+  EditKey,
+  expiryOf,
+  KeyName,
+  KeyStatus,
+  lightWay,
+  markOf,
+  nameOfKey,
+  spentOf,
+  Ways,
+} from "../key-parts";
+import { useGo } from "../line";
 
 export function UserKeys() {
+  const session = currentSession();
+  const client = useQueryClient();
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState<Key | null>(null);
   const [editing, setEditing] = useState<Key | null>(null);
-  const session = currentSession();
+  const openLine = useGo("mine");
+  const { groups } = useGroups(false);
+  const { data, error } = useQuery({
+    ...queries.keys({ page, userId: session?.userId }),
+    placeholderData: keepPreviousData,
+  });
+  useLive("mine", 1, (item) => {
+    if (!item.key) return;
+    lightWay(
+      item.key,
+      item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
+    );
+    void client.invalidateQueries({ queryKey: ["keys"] });
+  });
+  const total = data?.total_count ?? 0;
   return (
     <Page
-      title="我的密钥"
-      lead={`应用使用密钥调用模型，${session?.isAdmin ? "花费记在你自己名下" : "所有密钥共用你的余额"}。`}
-      actions={
-        <Button tone="primary" onClick={() => setCreating(true)}>
-          创建密钥
-        </Button>
+      title={total > 0 ? `${count(total)} 个密钥。` : "应用用密钥调用模型。"}
+      lead={
+        total > 0
+          ? session?.isAdmin
+            ? "花费记在你自己名下，每个密钥走自己的线路。"
+            : "它们共用你的余额，每个密钥走自己的线路。"
+          : "给每个应用建一个，就能分开看花费，也能单独停掉。"
       }
+      actions={<Button onClick={() => setCreating(true)}>新建密钥</Button>}
     >
-      <PagedTable
-        query={queries.keys({ page, userId: session?.userId })}
-        page={page}
-        onPage={setPage}
-        rows={(data) => data.keys}
-        total={(data) => data.total_count ?? 0}
-        rowKey={(item) => item.token}
-        empty="还没有密钥。创建一个，就可以开始调用模型。"
-        columns={[
-          keyName,
-          ...keyDetails(false),
-          {
-            title: "操作",
-            numeric: true,
-            cell: (item) => (
-              <>
-                {item.team_id ? null : (
-                  <Button tone="quiet" onClick={() => setEditing(item)}>
-                    编辑
-                  </Button>
-                )}
-                <Button tone="quiet" onClick={() => setDeleting(item)}>
-                  删除
-                </Button>
-              </>
-            ),
-          },
-        ]}
-      />
-      {creating ? <CreateKey onClose={() => setCreating(false)} /> : null}
+      {error ? <LoadError error={error} /> : null}
+      {!data && !error ? <Loading /> : null}
+      {data && data.keys.length === 0 ? (
+        <p className="text-muted-foreground border-t py-10">还没有密钥。新建一个，就可以开始调用模型。</p>
+      ) : null}
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(360px,100%),1fr))] gap-[18px]">
+        {data?.keys.map((item, index) => (
+          <KeyCard key={item.token} item={item} index={index} groups={groups} onEdit={() => setEditing(item)} />
+        ))}
+      </ul>
+      <Pages page={page} total={total} onPage={setPage} />
+      {creating ? <CreateKey onLine={openLine} onClose={() => setCreating(false)} /> : null}
       {editing ? <EditKey own target={editing} onClose={() => setEditing(null)} /> : null}
-      {deleting ? <DeleteKey target={deleting} onClose={() => setDeleting(null)} /> : null}
     </Page>
+  );
+}
+
+function KeyCard({
+  item,
+  index,
+  groups,
+  onEdit,
+}: {
+  item: Key;
+  index: number;
+  groups: readonly OfferedGroup[] | undefined;
+  onEdit: () => void;
+}) {
+  const own = markOf(item);
+  const [mark, setMark] = useState(own);
+  const last = useRef(own);
+  useEffect(() => {
+    // A new name from elsewhere, such as the settings, changes the mark too.
+    if (last.current !== own) setMark((before) => (before === last.current ? own : before));
+    last.current = own;
+  }, [own]);
+  const models = item.models ?? [];
+  return (
+    <li
+      data-on="panel"
+      aria-label={nameOfKey(item)}
+      className="rise bg-secondary flex min-w-0 flex-col rounded-[26px] p-[22px]"
+      style={{ "--i": index }}
+    >
+      <div className="flex min-h-[62px] items-center gap-[18px]">
+        <Glyph mark={mark} size={46} className={mark === "warn" ? "text-destructive" : undefined} />
+        <div className="min-w-0 flex-1">
+          <KeyName item={item} onMark={setMark} />
+        </div>
+        <KeyStatus item={item} />
+      </div>
+      <div className="mt-4 flex items-baseline justify-between gap-3">
+        <b className="text-[22px] font-semibold">{spentOf(item)}</b>
+        <span className="text-muted-foreground text-[15px]">{capOf(item)}</span>
+      </div>
+      {item.max_budget === null ? null : (
+        <Meter
+          share={item.max_budget > 0 ? Math.max(0, 1 - item.spend / item.max_budget) : 0}
+          tint={item.spend >= item.max_budget ? "coral" : "ink"}
+          dots={30}
+          largest={11}
+          label={`花了 ${spentOf(item)}，${capOf(item)}`}
+        />
+      )}
+      <div className="-mx-2.5 mt-2 mb-3 grid gap-0.5">
+        <Ways item={item} groups={groups} scope="mine" />
+      </div>
+      <dl className="text-muted-foreground mb-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-[15px]">
+        <dt>模型</dt>
+        <dd className="text-foreground truncate" title={models.join("，")}>
+          {models.length > 0 ? models.join("，") : "全部模型"}
+        </dd>
+        <dt>有效期</dt>
+        <dd className="text-foreground">{expiryOf(item)}</dd>
+        <dt>最近使用</dt>
+        <dd className="text-foreground">{item.last_active ? when(item.last_active) : "还没有用过"}</dd>
+      </dl>
+      <div className="mt-auto flex gap-2">
+        <Button size="sm" variant="dark" asChild>
+          <Link to="/keys/$token" params={{ token: item.token }} aria-label={`${nameOfKey(item)}的线路`}>
+            线路
+          </Link>
+        </Button>
+        <Button size="sm" variant="secondary" aria-label={`设置${nameOfKey(item)}`} onClick={onEdit}>
+          设置
+        </Button>
+      </div>
+    </li>
   );
 }

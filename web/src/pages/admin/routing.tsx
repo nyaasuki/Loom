@@ -1,201 +1,79 @@
+/** What happens when a model fails: how often it is tried again, and which model answers instead. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { useMemo, useState } from "react";
+import { SaveBar } from "@/components/save-bar";
+import { Joint } from "@/components/way";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
+import { useToast } from "@/components/ui/toast";
+import { Glyph } from "@/dots/glyph.tsx";
+import { Stage } from "@/dots/stage.tsx";
 import { actions, queries, type RouterSettings } from "@/lib/data";
-import { Badge, Button, Field, Notice, Page, Section, Select, TextField } from "@/ui/basics";
-import { FormDialog } from "@/ui/dialog";
-import { LoadError, Table } from "@/ui/table";
-import { useToast } from "@/ui/toast";
+import { count } from "@/lib/format";
+import { waits } from "@/pictures/waits.ts";
+import { Page, Panel } from "@/ui/basics";
+import { Loading, LoadError } from "@/ui/table";
 
-type Rule = { model: string; backups: readonly string[] };
-type Open = { kind: "create" } | { kind: "edit" | "delete"; rule: Rule } | null;
+const strategies = [
+  ["simple-shuffle", "随机分配"],
+  ["least-busy", "优先当前请求最少的"],
+  ["latency-based-routing", "优先响应最快的"],
+  ["cost-based-routing", "优先价格最低的"],
+  ["usage-based-routing-v2", "优先用量最低的"],
+] as const;
+
+/** name, label, hint, the slider's range, and the most the server takes. */
+const numbers = [
+  ["num_retries", "失败后重试几次", "每个分组里先重试，还不行才走下一步", 0, 5, 1, 10, "次"],
+  ["timeout", "每次最多等多久", "超过这个时间没有答完就算失败", 5, 600, 5, 86_400, "秒"],
+  ["allowed_fails", "一分钟失败几次就暂停", "超过这个次数，这个接口先不用", 0, 10, 1, 1_000, "次"],
+  ["cooldown_time", "暂停多久", "时间到了会再试", 0, 600, 5, 86_400, "秒"],
+] as const;
+type Name = (typeof numbers)[number][0] | "routing_strategy";
+type Draft = Record<Name, string>;
+
+const draftOf = ({ current_values: now }: RouterSettings): Draft => ({
+  routing_strategy: now.routing_strategy,
+  num_retries: String(now.num_retries ?? ""),
+  timeout: String(now.timeout ?? ""),
+  allowed_fails: String(now.allowed_fails ?? ""),
+  cooldown_time: String(now.cooldown_time ?? ""),
+});
+
+const lasting = (seconds: number) =>
+  seconds >= 3600
+    ? `${Number((seconds / 3600).toFixed(1))} 小时`
+    : seconds >= 180
+      ? `${Number((seconds / 60).toFixed(1))} 分钟`
+      : `${Number(seconds.toFixed(1))} 秒`;
 
 export function Routing() {
-  const [open, setOpen] = useState<Open>(null);
   const settings = useQuery(queries.routerSettings());
   const models = useQuery(queries.models());
-  const names = [...new Set(models.data?.map((model) => model.name))].sort();
-  const rules = settings.data?.current_values.fallbacks?.flatMap((rule) =>
-    Object.entries(rule).map(([model, backups]) => ({ model, backups: backups.map(String) })),
-  );
   const error = settings.error ?? models.error;
-  const close = () => setOpen(null);
-  const nameCell = (name: string): ReactNode =>
-    !models.data || names.includes(name) || name === "*" ? name : <Badge tone="warn">{name}（已不存在）</Badge>;
+  if (settings.data && models.data) {
+    const names = [...new Set(models.data.map((model) => model.name))].sort();
+    return <Rules key={JSON.stringify(draftOf(settings.data))} settings={settings.data} names={names} />;
+  }
   return (
-    <Page
-      title="故障切换"
-      lead="模型出错时自动重试，重试后仍然失败，就按顺序换成备用模型来回答。"
-      actions={
-        <Button tone="primary" disabled={names.length < 2} onClick={() => setOpen({ kind: "create" })}>
-          添加备用模型
-        </Button>
-      }
-    >
-      {error ? <LoadError error={error} /> : null}
-      <Table
-        rows={error ? [] : rules ?? (settings.data ? [] : undefined)}
-        rowKey={(rule) => rule.model}
-        empty="还没有备用模型。至少要有两个模型才能添加。"
-        columns={[
-          { title: "模型", cell: (rule) => <span className="font-medium">{nameCell(rule.model)}</span> },
-          {
-            title: "备用模型（按顺序尝试）",
-            cell: (rule) => (
-              <ol className="flex flex-wrap gap-x-4">
-                {rule.backups.map((name, index) => (
-                  <li key={name}>
-                    {index + 1}. {nameCell(name)}
-                  </li>
-                ))}
-              </ol>
-            ),
-          },
-          {
-            title: "操作",
-            numeric: true,
-            cell: (rule) => (
-              <>
-                <Button tone="quiet" onClick={() => setOpen({ kind: "edit", rule })}>
-                  编辑
-                </Button>
-                <Button tone="quiet" onClick={() => setOpen({ kind: "delete", rule })}>
-                  删除
-                </Button>
-              </>
-            ),
-          },
-        ]}
-      />
-      <Notice tone="warn">
-        用户只要能调用主模型，切换时就会用到备用模型，即使你没有给他开放备用模型。但只会用他可用的分组。费用按实际回答的模型和分组计算。
-      </Notice>
-      {settings.data ? <RetrySettings settings={settings.data} /> : null}
-      {open?.kind === "create" ? (
-        <EditRule names={names} taken={rules?.map((rule) => rule.model) ?? []} onClose={close} />
-      ) : null}
-      {open?.kind === "edit" ? <EditRule names={names} rule={open.rule} taken={[]} onClose={close} /> : null}
-      {open?.kind === "delete" ? (
-        <FormDialog
-          title={`删除“${open.rule.model}”的备用模型`}
-          submit="删除"
-          done="备用模型已删除"
-          danger
-          onSubmit={() => actions.deleteFallback(open.rule.model)}
-          onClose={close}
-        >
-          <p>以后这个模型出错时，用户会直接收到错误。</p>
-        </FormDialog>
-      ) : null}
+    <Page title="故障切换。" lead="正在读取。">
+      {error ? <LoadError error={error} /> : <Loading />}
     </Page>
   );
 }
 
-const order = ["第一", "第二", "第三", "第四", "第五"] as const;
-
-function EditRule({
-  names,
-  rule,
-  taken,
-  onClose,
-}: {
-  names: readonly string[];
-  rule?: Rule;
-  taken: readonly string[];
-  onClose: () => void;
-}) {
-  const [model, setModel] = useState(rule?.model ?? "");
-  const [backups, setBackups] = useState<readonly string[]>(rule?.backups ?? []);
-  const places = Math.min(order.length, Math.max(3, backups.length));
-  const choose = (index: number, name: string) =>
-    setBackups(
-      name
-        ? [...backups.slice(0, index), name, ...backups.slice(index + 1)]
-        : backups.filter((_, place) => place !== index),
-    );
-  return (
-    <FormDialog
-      title={rule ? `编辑“${rule.model}”的备用模型` : "添加备用模型"}
-      submit="保存"
-      done="备用模型已保存"
-      onSubmit={() => actions.saveFallback(model, [...backups])}
-      onClose={onClose}
-    >
-      {rule ? null : (
-        <Field label="模型" hint="这个模型出错时才会切换。">
-          {(id) => (
-            <Select
-              id={id}
-              required
-              value={model}
-              onChange={(event) => {
-                setModel(event.target.value);
-                setBackups(backups.filter((name) => name !== event.target.value));
-              }}
-            >
-              <option value="">选择模型</option>
-              {names
-                .filter((name) => !taken.includes(name))
-                .map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-            </Select>
-          )}
-        </Field>
-      )}
-      {order.slice(0, places).map((label, index) => (
-        <Field key={label} label={`${label}备用`}>
-          {(id) => (
-            <Select
-              id={id}
-              required={index === 0}
-              disabled={index > backups.length}
-              value={backups[index] ?? ""}
-              onChange={(event) => choose(index, event.target.value)}
-            >
-              <option value="">{index === 0 ? "选择模型" : "不设置"}</option>
-              {[...new Set([...names, ...backups])]
-                .filter((name) => name !== model && (name === backups[index] || !backups.includes(name)))
-                .map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-            </Select>
-          )}
-        </Field>
-      ))}
-    </FormDialog>
-  );
-}
-
-const strategies: Record<string, string> = {
-  "simple-shuffle": "随机分配",
-  "least-busy": "优先当前请求最少的",
-  "latency-based-routing": "优先响应最快的",
-  "cost-based-routing": "优先价格最低的",
-  "usage-based-routing-v2": "优先用量最低的",
-};
-
-const numbers = [
-  ["num_retries", "重试次数", "失败后先重试几次，再换备用模型。", "0", "10"],
-  ["timeout", "单次请求超时（秒）", "超过这个时间没有完成就算失败。", "1", "86400"],
-  ["allowed_fails", "允许的失败次数", "一分钟内失败超过这个次数，就暂停使用。", "0", "1000"],
-  ["cooldown_time", "暂停时长（秒）", "暂停结束后会再次尝试。", "0", "86400"],
-] as const;
-
-type Draft = Record<(typeof numbers)[number][0] | "routing_strategy", string>;
-
-function RetrySettings({ settings }: { settings: RouterSettings }) {
+function Rules({ settings, names }: { settings: RouterSettings; names: readonly string[] }) {
   const client = useQueryClient();
   const toast = useToast();
-  const { current_values: current, source } = settings;
-  const [draft, setDraft] = useState<Draft>({
-    routing_strategy: current.routing_strategy,
-    num_retries: String(current.num_retries ?? ""),
-    timeout: String(current.timeout ?? ""),
-    allowed_fails: String(current.allowed_fails ?? ""),
-    cooldown_time: String(current.cooldown_time ?? ""),
-  });
-  const [saved, setSaved] = useState(draft);
-  const changed = (Object.keys(draft) as (keyof Draft)[]).filter((name) => draft[name] !== saved[name]);
+  const saved = draftOf(settings);
+  const [draft, setDraft] = useState(saved);
+  const rules = new Map(
+    settings.current_values.fallbacks?.flatMap((rule) =>
+      Object.entries(rule).map(([model, backups]) => [model, backups.map(String)] as const),
+    ),
+  );
+  const changed = (Object.keys(draft) as Name[]).filter((name) => draft[name] !== saved[name]);
   const save = useMutation({
     mutationFn: () =>
       actions.saveRouterSettings(
@@ -204,69 +82,201 @@ function RetrySettings({ settings }: { settings: RouterSettings }) {
         ),
       ),
     onSuccess: async () => {
-      setSaved(draft);
       await client.invalidateQueries({ queryKey: ["router-settings"] });
-      toast("设置已保存");
+      toast("重试规则已保存");
     },
+    onError: (error) => toast(`没有保存：${error.message}`),
   });
-  const fixed = (name: string) => source[name] === "config";
-  const set = (name: keyof Draft, value: string) => setDraft({ ...draft, [name]: value });
+  const fixed = (name: string) => settings.source[name] === "config";
+  const set = (name: Name, value: string) => setDraft({ ...draft, [name]: value });
+  const wrong = numbers.some(
+    ([name, , , low, , , most]) =>
+      changed.includes(name) &&
+      (draft[name].trim() === "" ||
+        !(Number(draft[name]) >= (name === "timeout" ? 1 : low) && Number(draft[name]) <= most)),
+  );
+  const retries = Math.max(0, Math.min(10, Math.round(Number(draft.num_retries) || 0)));
+  const each = Math.max(0, Number(draft.timeout) || 0);
+  const [example] = rules;
+  const draw = useMemo(
+    () =>
+      waits([
+        ...Array.from({ length: retries + 1 }, (_, index) => ({
+          name: index === 0 ? "第一次" : `重试 ${index}`,
+          note: `最多等 ${lasting(each)}`,
+          seconds: Math.max(1, each),
+          last: false,
+        })),
+        {
+          name: example ? `换备用模型，例如 ${example[0]} 换成 ${example[1][0]}` : "没有备用模型",
+          note: example ? "重新开始算" : "告诉用户失败原因",
+          seconds: 0,
+          last: true,
+        },
+      ]),
+    [retries, each, example?.[0], example?.[1][0]],
+  );
+  const title = each > 0 ? `在一个分组里，用户最多等 ${lasting(each * (retries + 1))}。` : "没有设置等待上限。";
+  const lead = `每次最多 ${lasting(each)}，一共试 ${retries + 1} 次。都失败就走密钥的下一个分组，最后换备用模型。`;
   return (
-    <Section title="重试与分流">
-      <form
-        className="flex max-w-2xl flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          save.mutate();
-        }}
-      >
-        <Field
-          label="同名模型怎么分流"
-          hint={
-            fixed("routing_strategy")
-              ? "在配置文件中设置。"
-              : "用于同一个渠道里的同名模型。渠道之间先看优先级，再看权重。"
-          }
-        >
-          {(id) => (
+    <Page title={title} lead={lead}>
+      <Stage
+        label={`${title}${lead}`}
+        draw={draw}
+        flight={{ ms: 450, spread: 60 }}
+        className="h-[clamp(260px,38vh,380px)]"
+      />
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <Panel title="重试规则">
+          {numbers.map(([name, label, hint, low, high, step, most, unit]) => (
+            <div key={name} className="border-t py-3">
+              <div className="flex items-center justify-between gap-4">
+                <span className="min-w-0 leading-snug">
+                  {label}
+                  <span className="text-muted-foreground block text-sm">
+                    {fixed(name) ? "写在配置文件里，只能在那里修改" : hint}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <Input
+                    aria-label={`${label}，${unit}`}
+                    boxClassName="w-28 min-h-11"
+                    className="min-h-10 text-right"
+                    type="number"
+                    min={name === "timeout" ? 1 : low}
+                    max={most}
+                    step={unit === "秒" ? "any" : "1"}
+                    disabled={fixed(name)}
+                    value={draft[name]}
+                    onChange={(event) => set(name, event.target.value)}
+                  />
+                  {unit}
+                </span>
+              </div>
+              <Slider
+                label={label}
+                value={Number(draft[name]) || 0}
+                min={low}
+                max={high}
+                step={step}
+                disabled={fixed(name)}
+                onChange={(value) => set(name, String(value))}
+              />
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
+            <span className="leading-snug">
+              同名模型怎么分流
+              <span className="text-muted-foreground block text-sm">用在同一个渠道里。渠道之间看优先级和权重</span>
+            </span>
             <Select
-              id={id}
-              className="w-fit"
+              label="同名模型怎么分流"
+              className="min-h-11 max-w-60"
               disabled={fixed("routing_strategy")}
               value={draft.routing_strategy}
-              onChange={(event) => set("routing_strategy", event.target.value)}
-            >
-              {draft.routing_strategy in strategies ? null : <option>{draft.routing_strategy}</option>}
-              {Object.entries(strategies).map(([value, text]) => (
-                <option key={value} value={value}>
-                  {text}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {numbers.map(([name, label, hint, min, max]) => (
-            <TextField
-              key={name}
-              label={label}
-              hint={fixed(name) ? "在配置文件中设置。" : hint}
-              type="number"
-              min={min}
-              max={max}
-              step={name === "timeout" || name === "cooldown_time" ? "any" : "1"}
-              required={saved[name] !== ""}
-              disabled={fixed(name)}
-              value={draft[name]}
-              onChange={(event) => set(name, event.target.value)}
+              options={[
+                ...strategies.map(([value, text]) => ({ value, text })),
+                ...(strategies.some(([value]) => value === draft.routing_strategy)
+                  ? []
+                  : [{ value: draft.routing_strategy, text: draft.routing_strategy }]),
+              ]}
+              onChange={(value) => set("routing_strategy", value)}
             />
-          ))}
-        </div>
-        {save.error ? <Notice tone="bad">{save.error.message}</Notice> : null}
-        <Button type="submit" tone="primary" className="self-start" busy={save.isPending} disabled={!changed.length}>
-          保存设置
-        </Button>
-      </form>
-    </Section>
+          </div>
+        </Panel>
+        <Backups rules={rules} names={names} />
+      </div>
+      {changed.length > 0 ? (
+        <SaveBar
+          text={wrong ? "有数字超出范围" : `改了 ${count(changed.length)} 项重试规则`}
+          busy={save.isPending}
+          disabled={wrong}
+          onSave={() => save.mutate()}
+          onUndo={() => setDraft(saved)}
+        />
+      ) : null}
+    </Page>
+  );
+}
+
+const MOST_BACKUPS = 5;
+
+function Backups({ rules, names }: { rules: ReadonlyMap<string, readonly string[]>; names: readonly string[] }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const [started, setStarted] = useState<readonly string[]>([]);
+  const save = useMutation({
+    mutationFn: ({ model, backups }: { model: string; backups: readonly string[] }) =>
+      backups.length > 0 ? actions.saveFallback(model, [...backups]) : actions.deleteFallback(model),
+    onSuccess: (_, { model, backups }) =>
+      toast(backups.length > 0 ? `${model} 的备用模型已保存` : `${model} 不再有备用模型`),
+    onError: (error) => toast(`没有保存：${error.message}`),
+    onSettled: () => client.invalidateQueries({ queryKey: ["router-settings"] }),
+  });
+  const shown = [...new Set([...rules.keys(), ...started])];
+  const rest = names.filter((name) => !shown.includes(name));
+  const gone = (name: string) => name !== "*" && !names.includes(name);
+  return (
+    <Panel title="备用模型">
+      <p className="text-muted-foreground -mt-2 mb-4">
+        所有分组都失败后，按顺序换成这些模型，费用按实际回答的模型算。用户能调用原来的模型，就会用到它的备用模型，即使你没有单独开放。
+      </p>
+      <ul>
+        {shown.map((model) => {
+          const backups =
+            save.isPending && save.variables.model === model ? save.variables.backups : rules.get(model) ?? [];
+          const left = names.filter((name) => name !== model && !backups.includes(name));
+          return (
+            <li key={model} aria-label={model} className="border-t py-3.5">
+              <b className="block font-semibold">
+                {model === "*" ? "其他所有模型" : model}
+                {gone(model) ? <span className="text-destructive ml-2 text-sm font-medium">已经不存在</span> : null}
+              </b>
+              <span className="mt-2 flex flex-wrap items-center gap-y-2">
+                {backups.map((name) => (
+                  <span key={name} className="inline-flex items-center">
+                    <button
+                      type="button"
+                      aria-label={`去掉 ${name}`}
+                      disabled={save.isPending}
+                      className="bg-card hover:text-destructive ease-spring group inline-flex min-h-10 animate-[rise_300ms_var(--ease-out)] items-center gap-2.5 rounded-full pr-3.5 pl-4 transition-[color,scale] duration-300 active:scale-95"
+                      onClick={() => save.mutate({ model, backups: backups.filter((other) => other !== name) })}
+                    >
+                      <span className={gone(name) ? "text-destructive line-through" : undefined}>{name}</span>
+                      <Glyph mark="cross" size={11} />
+                    </button>
+                    <Joint />
+                  </span>
+                ))}
+                {backups.length < MOST_BACKUPS && left.length > 0 ? (
+                  <Select
+                    label={`给 ${model} 加备用模型`}
+                    className="min-h-10 w-auto min-w-36"
+                    placeholder={backups.length > 0 ? "再加一个" : "选备用模型"}
+                    value=""
+                    disabled={save.isPending}
+                    options={left.map((name) => ({ value: name, text: name }))}
+                    onChange={(name) => save.mutate({ model, backups: [...backups, name] })}
+                  />
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
+        <span>{names.length < 2 ? "至少要有两个模型，才能设置备用。" : "给另一个模型加备用"}</span>
+        {names.length >= 2 && rest.length > 0 ? (
+          <Select
+            label="给哪个模型加备用"
+            className="min-h-11 max-w-60"
+            placeholder="选择模型"
+            value=""
+            options={rest.map((name) => ({ value: name, text: name }))}
+            onChange={(name) => setStarted((before) => [...before, name])}
+          />
+        ) : null}
+      </div>
+    </Panel>
   );
 }

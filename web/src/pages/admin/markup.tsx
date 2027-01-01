@@ -1,142 +1,202 @@
+/** What is added to the official price, for everyone or for one provider. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { actions, type Margin, queries } from "@/lib/data";
+import { useMemo, useState } from "react";
+import { SaveBar } from "@/components/save-bar";
+import { Chip } from "@/components/ui/checks";
+import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
+import { useToast } from "@/components/ui/toast";
+import { Stage } from "@/dots/stage.tsx";
+import { cn } from "@/lib/cn.ts";
+import { actions, type Margin, type Model, queries } from "@/lib/data";
 import { money } from "@/lib/format";
-import { Badge, Button, Notice, Page, TextField } from "@/ui/basics";
-import { FormDialog } from "@/ui/dialog";
-import { LoadError, Table } from "@/ui/table";
-import { useToast } from "@/ui/toast";
+import { coins } from "@/pictures/coins.ts";
+import { Notice, Page } from "@/ui/basics";
+import { Loading, LoadError } from "@/ui/table";
+import { providerText } from "./providers.ts";
 
 const DEFAULT = "global";
 /** LiteLLM keeps a surcharge for its own customer feature in the same map. */
 const RESERVED = new Set([DEFAULT, "customer"]);
-const none: Margin = { percentage: 0, fixed_amount: 0 };
 
-const percentText = (margin: Margin) => String(Number((margin.percentage * 100).toPrecision(10)));
-const labelOf = (name: string) => (name === DEFAULT ? "默认" : name);
+type Margins = Readonly<Record<string, Margin>>;
+/** As typed, so that an unfinished number survives. */
+type Row = { percent: string; fee: string };
+type Draft = Readonly<Record<string, Row>>;
+
+const rowOf = (margin: Margin | undefined): Row => ({
+  percent: String(Number(((margin?.percentage ?? 0) * 100).toPrecision(10))),
+  fee: String(margin?.fixed_amount ?? 0),
+});
+const draftOf = (values: Margins): Draft => ({
+  [DEFAULT]: rowOf(values[DEFAULT]),
+  ...Object.fromEntries(
+    Object.entries(values)
+      .filter(([name]) => !RESERVED.has(name))
+      .map(([name, margin]) => [name, rowOf(margin)]),
+  ),
+});
+const isWrong = ({ percent, fee }: Row) =>
+  percent.trim() === "" || fee.trim() === "" || !(Number(percent) >= 0 && Number(percent) <= 1000 && Number(fee) >= 0);
 
 export function MarkupPage() {
   const margins = useQuery(queries.margins());
   const models = useQuery(queries.models());
-  const client = useQueryClient();
-  const toast = useToast();
-  const [editing, setEditing] = useState<string | null>(null);
-  const values = margins.data?.values ?? {};
-  const inUse = models.data?.flatMap((model) => model.provider ?? []) ?? [];
-  const providers = [...new Set([...inUse, ...Object.keys(values).filter((name) => !RESERVED.has(name))])].sort();
-  const reset = useMutation({
-    mutationFn: (name: string) =>
-      actions.saveMargins(Object.fromEntries(Object.entries(values).filter(([key]) => key !== name))),
-    onSuccess: async () => {
-      await client.invalidateQueries();
-      toast("已改为跟随默认加价");
-    },
-  });
-  const failure = margins.error ?? models.error ?? reset.error;
-  const editable = margins.data?.editable ?? false;
-  const marginOf = (name: string) => values[name] ?? values[DEFAULT] ?? none;
-  return (
-    <Page
-      title="加价倍率"
-      lead="在模型价格上统一加价，用户的余额按加价后的金额扣除。供应商有单独设置时，不再叠加默认加价。请求走分组时，还要再乘以分组倍率。"
-    >
-      {failure ? <LoadError error={failure} /> : null}
-      {margins.data && !editable ? <Notice tone="warn">加价写在代理的配置文件里，只能在那里修改。</Notice> : null}
-      <Table
-        rows={margins.data && models.data ? [DEFAULT, ...providers] : undefined}
-        rowKey={(name) => name}
-        empty=""
-        columns={[
-          {
-            title: "供应商",
-            cell: (name) => (
-              <span className="inline-flex items-center gap-2 font-medium">
-                {labelOf(name)}
-                {name !== DEFAULT && !(name in values) ? <Badge>跟随默认</Badge> : null}
-              </span>
-            ),
-          },
-          { title: "加价", numeric: true, cell: (name) => `${percentText(marginOf(name))}%` },
-          { title: "每次请求加收", numeric: true, cell: (name) => money(marginOf(name).fixed_amount) },
-          {
-            title: "原价 $1 的请求，用户支付",
-            numeric: true,
-            cell: (name) => money(1 + marginOf(name).percentage + marginOf(name).fixed_amount),
-          },
-          {
-            title: "操作",
-            numeric: true,
-            cell: (name) => (
-              <>
-                <Button tone="quiet" disabled={!editable} onClick={() => setEditing(name)}>
-                  编辑
-                </Button>
-                {name !== DEFAULT && name in values ? (
-                  <Button tone="quiet" disabled={!editable || reset.isPending} onClick={() => reset.mutate(name)}>
-                    跟随默认
-                  </Button>
-                ) : null}
-              </>
-            ),
-          },
-        ]}
+  const error = margins.error ?? models.error;
+  if (margins.data && models.data)
+    return (
+      <Markup
+        key={JSON.stringify(margins.data.values)}
+        values={margins.data.values}
+        editable={margins.data.editable}
+        models={models.data}
       />
-      {editing ? (
-        <EditMargin
-          name={editing}
-          current={marginOf(editing)}
-          onSave={(margin) => actions.saveMargins({ ...values, [editing]: margin })}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
+    );
+  return (
+    <Page title="加价。" lead="正在读取。">
+      {error ? <LoadError error={error} /> : <Loading />}
     </Page>
   );
 }
 
-function EditMargin({
-  name,
-  current,
-  onSave,
-  onClose,
-}: {
-  name: string;
-  current: Margin;
-  onSave: (margin: Margin) => Promise<unknown>;
-  onClose: () => void;
-}) {
-  const [percent, setPercent] = useState(percentText(current));
-  const [fee, setFee] = useState(String(current.fixed_amount));
+function Markup({ values, editable, models }: { values: Margins; editable: boolean; models: readonly Model[] }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const saved = useMemo(() => draftOf(values), [values]);
+  const [draft, setDraft] = useState(saved);
+  const [shown, setShown] = useState(DEFAULT);
+  const inUse = models.flatMap((model) => model.provider ?? []);
+  const providers = [...new Set([...inUse, ...Object.keys(saved).filter((name) => name !== DEFAULT)])].sort();
+  const changed = [...new Set([...Object.keys(saved), ...Object.keys(draft)])].filter(
+    (name) => saved[name]?.percent !== draft[name]?.percent || saved[name]?.fee !== draft[name]?.fee,
+  );
+  const save = useMutation({
+    mutationFn: () =>
+      actions.saveMargins({
+        ...Object.fromEntries(Object.entries(values).filter(([name]) => name !== DEFAULT && RESERVED.has(name))),
+        ...Object.fromEntries(
+          Object.entries(draft).map(([name, row]) => [
+            name,
+            { percentage: Number((Number(row.percent) / 100).toPrecision(10)), fixed_amount: Number(row.fee) },
+          ]),
+        ),
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries();
+      toast("加价已保存，对新请求立即生效");
+    },
+    onError: (error) => toast(`没有保存：${error.message}`),
+  });
+  const row = draft[shown] ?? draft[DEFAULT]!;
+  const extra = Math.max(0, Number(row.percent) || 0) / 100;
+  const fee = Math.max(0, Number(row.fee) || 0);
+  const draw = useMemo(() => coins(extra), [extra]);
+  const title = `${shown === DEFAULT ? "" : `${providerText(shown)} 的`}官方价 $1，加价后是 ${money(1 + extra)}。`;
+  const lead = `${fee > 0 ? `每次请求再加 ${money(fee)}。` : ""}再乘用户所用分组的倍率，就是实际扣款。`;
+  const change = (name: string, next: Row) => {
+    setShown(name);
+    setDraft({ ...draft, [name]: next });
+  };
+  const wrong = Object.values(draft).some(isWrong);
   return (
-    <FormDialog
-      title={name === DEFAULT ? "编辑默认加价" : `编辑“${name}”的加价`}
-      submit="保存"
-      done="加价已保存，对新请求立即生效"
-      onSubmit={() =>
-        onSave({ percentage: Number((Number(percent) / 100).toPrecision(10)), fixed_amount: Number(fee) })
-      }
-      onClose={onClose}
-    >
-      <TextField
-        label="加价（%）"
-        hint="填 50 表示用户支付原价的 1.5 倍，填 0 表示不加价。最高 1000。"
-        type="number"
-        min="0"
-        max="1000"
-        step="any"
-        required
-        value={percent}
-        onChange={(event) => setPercent(event.target.value)}
+    <Page title={title} lead={lead}>
+      {editable ? null : <Notice tone="warn">加价写在代理的配置文件里，只能在那里修改。</Notice>}
+      <Stage
+        label={`${title}${lead}`}
+        draw={draw}
+        flight={{ ms: 320, spread: 60 }}
+        className="h-[clamp(200px,32vh,300px)]"
       />
-      <TextField
-        label="每次请求加收（美元）"
-        hint="每次成功的请求固定多收的金额，一般填 0。"
-        type="number"
-        min="0"
-        step="any"
-        required
-        value={fee}
-        onChange={(event) => setFee(event.target.value)}
-      />
-    </FormDialog>
+      <ul>
+        {[DEFAULT, ...providers].map((name) => {
+          const own = draft[name];
+          const value = own ?? draft[DEFAULT]!;
+          const label = name === DEFAULT ? "默认" : providerText(name);
+          const names = [...new Set(models.filter((model) => model.provider === name).map((model) => model.name))];
+          const shared = { type: "number", min: "0", step: "any", disabled: !editable } as const;
+          return (
+            <li
+              key={name}
+              aria-label={label}
+              className="grid min-h-[88px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 border-t py-3.5 leading-snug lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_130px_150px_120px]"
+              onFocus={() => setShown(name)}
+              onPointerDown={() => setShown(name)}
+            >
+              <div className="min-w-0">
+                <b className="block font-semibold">{label}</b>
+                <span className="text-muted-foreground block truncate text-sm">
+                  {name === DEFAULT ? "没有单独设置的供应商都按这个算" : names.join("，") || "现在没有模型"}
+                </span>
+              </div>
+              <Slider
+                label={`${label}加价`}
+                className={cn("max-lg:order-3 max-lg:col-span-2", !own && "opacity-45")}
+                value={Number(value.percent) || 0}
+                min={0}
+                max={200}
+                step={1}
+                disabled={!editable}
+                onChange={(next) => change(name, { ...value, percent: String(next) })}
+              />
+              <div className="grid grid-cols-2 gap-4 max-lg:order-4 max-lg:col-span-2 lg:contents">
+                <label className="flex items-center gap-2">
+                  <Input
+                    {...shared}
+                    aria-label={`${label}加价，百分比`}
+                    max="1000"
+                    boxClassName={cn("min-h-11 pr-4", !own && "opacity-60")}
+                    className="min-h-10 text-right"
+                    value={value.percent}
+                    onChange={(event) => change(name, { ...value, percent: event.target.value })}
+                  />
+                  %
+                </label>
+                <label className="flex items-center gap-2">
+                  <span className="text-muted-foreground text-sm whitespace-nowrap">每次加</span>
+                  <Input
+                    {...shared}
+                    before="$"
+                    aria-label={`${label}每次请求加收，美元`}
+                    boxClassName={cn("min-h-11 pr-4", !own && "opacity-60")}
+                    className="min-h-10"
+                    value={value.fee}
+                    onChange={(event) => change(name, { ...value, fee: event.target.value })}
+                  />
+                </label>
+              </div>
+              <span className="flex justify-end max-lg:order-2">
+                {name === DEFAULT ? null : (
+                  <Chip
+                    pressed={!own}
+                    className="min-h-10 px-4 text-[15px]"
+                    onPress={(follow) => {
+                      setShown(name);
+                      if (!editable) return;
+                      const { [name]: _, ...rest } = draft;
+                      setDraft(follow ? rest : { ...draft, [name]: value });
+                    }}
+                  >
+                    跟随默认
+                  </Chip>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {changed.length > 0 ? (
+        <SaveBar
+          text={
+            wrong
+              ? "加价要在 0% 到 1000% 之间"
+              : `改了${changed.map((name) => (name === DEFAULT ? "默认" : ` ${providerText(name)} `)).join("、")}加价`
+          }
+          busy={save.isPending}
+          disabled={wrong}
+          onSave={() => save.mutate()}
+          onUndo={() => setDraft(saved)}
+        />
+      ) : null}
+    </Page>
   );
 }
