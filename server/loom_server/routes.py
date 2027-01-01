@@ -272,8 +272,8 @@ async def my_teams(caller: Caller) -> Row:
     return await teams.mine(str(caller["user_id"]))
 
 
-async def _seat(caller: Caller, team_id: str) -> teams.Seat:
-    return await teams.seat(caller, team_id)
+async def _seat(request: Request, caller: Caller, team_id: str) -> teams.Seat:
+    return await teams.seat(request, caller, team_id)
 
 
 async def _seat_to_change(request: Request, caller: Caller, team_id: str) -> teams.Seat:

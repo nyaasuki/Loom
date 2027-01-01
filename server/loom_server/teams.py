@@ -143,11 +143,12 @@ class Seat:
             raise HTTPException(403, "Only managers of this team can do this")
 
 
-async def seat(caller: Row, team_id: str) -> Seat:
+async def seat(request: Request, caller: Row, team_id: str) -> Seat:
     """Administrators manage every team without belonging to it."""
     user_id: Final = str(caller["user_id"])
     rows: Final = await upstream.query(_ONE, team_id, user_id, upstream.CONSOLE_TEAM)
-    admin: Final = caller["user_role"] == "proxy_admin"
+    # The stored user is no help here: the master key is an administrator even before its user has a row.
+    admin: Final = await upstream.administrator(request.scope) is not None
     if not rows or not (admin or rows[0]["role"]):
         raise HTTPException(404, "You have no such team")
     return Seat(rows[0], user_id, admin or rows[0]["role"] == "manager")
@@ -155,9 +156,10 @@ async def seat(caller: Row, team_id: str) -> Seat:
 
 async def seat_to_change(request: Request, caller: Row, team_id: str) -> Seat:
     """A key that an application holds must not be able to make more keys or let people in."""
-    if caller["user_role"] != "proxy_admin" and await upstream.console_session(request) is None:
+    signed_in: Final = await upstream.console_session(request) is not None
+    if not signed_in and await upstream.administrator(request.scope) is None:
         raise HTTPException(403, "Sign in to the console to change a team")
-    return await seat(caller, team_id)
+    return await seat(request, caller, team_id)
 
 
 async def listed(search: str, page: int, page_size: int) -> Row:
