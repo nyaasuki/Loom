@@ -29,7 +29,7 @@ const ledgerSchema = z.object({
       id: z.number(),
       user_id: z.string(),
       user_email: text,
-      kind: z.enum(["topup", "deduct", "clear", "limit", "unlimit"]),
+      kind: z.enum(["topup", "deduct", "clear", "limit", "unlimit", "redeem"]),
       amount: z.number(),
       balance_after: z.number().nullable(),
       note: z.string(),
@@ -221,6 +221,41 @@ const meSchema = z.object({
 
 export const PAGE_SIZE = 20;
 
+const registrationSchema = z.object({ mode: z.enum(["closed", "code", "open"]) });
+export type RegistrationMode = z.output<typeof registrationSchema>["mode"];
+
+const batchesSchema = z.object({
+  total: z.number(),
+  items: z.array(
+    z.object({
+      id: z.number(),
+      amount: z.number(),
+      note: z.string(),
+      expires_at: text,
+      created_at: z.string(),
+      codes: z.number(),
+      used: z.number(),
+      unused: z.number(),
+    }),
+  ),
+});
+export type CodeBatch = z.output<typeof batchesSchema>["items"][number];
+
+const codesSchema = z.object({
+  total: z.number(),
+  items: z.array(
+    z.object({
+      id: z.number(),
+      hint: z.string(),
+      status: z.enum(["unused", "used", "expired", "disabled"]),
+      used_by: text,
+      used_by_email: text,
+      used_at: text,
+    }),
+  ),
+});
+export type Code = z.output<typeof codesSchema>["items"][number];
+
 export type LedgerFilter = { userId?: string; kind?: string; since?: string; until?: string };
 
 function ledgerPage(scope: "mine" | "all", filter: LedgerFilter, page: number, pageSize: number) {
@@ -319,6 +354,24 @@ export const queries = {
       queryKey: ["users", filter],
       queryFn: () => request("/loom/api/admin/users", usersSchema, { query: { ...filter, page_size: PAGE_SIZE } }),
     }),
+  registration: () =>
+    queryOptions({
+      queryKey: ["registration"],
+      queryFn: () => request("/loom/api/registration", registrationSchema),
+    }),
+  codeBatches: (page: number) =>
+    queryOptions({
+      queryKey: ["codes", page],
+      queryFn: () => request("/loom/api/admin/codes/batches", batchesSchema, { query: { page, page_size: PAGE_SIZE } }),
+    }),
+  codes: (batchId: number, status: string, page: number) =>
+    queryOptions({
+      queryKey: ["codes", batchId, status, page],
+      queryFn: () =>
+        request("/loom/api/admin/codes", codesSchema, {
+          query: { batch_id: batchId, status, page, page_size: PAGE_SIZE },
+        }),
+    }),
   refuseUnpriced: () =>
     queryOptions({
       queryKey: ["refuse-unpriced"],
@@ -386,6 +439,18 @@ export const actions = {
     }),
   saveThreshold: (low_balance_threshold: number) =>
     request("/loom/api/admin/settings", anything, { method: "PUT", body: { low_balance_threshold } }),
+  saveRegistration: (registration: RegistrationMode) =>
+    request("/loom/api/admin/settings", anything, { method: "PUT", body: { registration } }),
+  register: (account: { email: string; password: string; code: string }) =>
+    request("/loom/api/register", anything, { method: "POST", body: account }),
+  redeem: (code: string) => request("/loom/api/me/redeem", anything, { method: "POST", body: { code } }),
+  createCodes: (batch: { amount: string; count: number; note: string; expires_at?: string }) =>
+    request("/loom/api/admin/codes/batches", z.object({ codes: z.array(z.string()) }), {
+      method: "POST",
+      body: batch,
+    }),
+  disableCodes: (wanted: { batch_id: number; code_id?: number }) =>
+    request("/loom/api/admin/codes/disable", anything, { method: "POST", body: wanted }),
   syncPrices: () =>
     request("/loom/api/admin/prices/sync", z.object({ changed: z.number(), models: z.number() }), { method: "POST" }),
   schedulePrices: (hours: number | null) =>

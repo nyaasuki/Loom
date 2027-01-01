@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
+import httpx
 import psycopg
 import pytest
 from conftest import Proxy
@@ -256,3 +257,100 @@ def test_an_ownerless_key_can_be_bound_to_a_user(proxy: Proxy, new_user: NewUser
     proxy.change(user_id, "topup", "1")
     assert proxy.chat(created["key"]) == 200
     assert proxy.balance(user_id)["available"] < 1
+
+
+def make_codes(proxy: Proxy, amount: str = "2", count: int = 1, **options: object) -> tuple[int, list[str]]:
+    batch = {"amount": amount, "count": count, **options}
+    made = proxy.admin.post("/loom/api/admin/codes/batches", json=batch).raise_for_status().json()
+    return made["id"], made["codes"]
+
+
+def test_a_code_credits_one_user_once(proxy: Proxy, new_user: NewUser) -> None:
+    batch_id, (code, spare) = make_codes(proxy, count=2)
+    winner_keys = {user_id: proxy.key_for(user_id) for user_id in (new_user(0), new_user(0), new_user(0))}
+
+    def redeem(key: str, text: str = code) -> int:
+        with proxy.as_key(key) as client:
+            return client.post("/loom/api/me/redeem", json={"code": text}).status_code
+
+    with ThreadPoolExecutor(9) as pool:
+        statuses = tuple(pool.map(redeem, [*winner_keys.values()] * 3))
+    balances = {user_id: proxy.balance(user_id)["available"] for user_id in winner_keys}
+    assert sorted(balances.values()) == [0, 0, 2]
+    assert set(statuses) == {200, 409}
+    winner = max(balances, key=lambda user_id: balances[user_id])
+    assert redeem(winner_keys[winner], code.lower().replace("-", " ")) == 200, "a repeat is answered, not credited"
+    assert proxy.balance(winner)["available"] == 2
+    assert proxy.chat(winner_keys[winner]) == 200
+    assert redeem(winner_keys[winner], "0000-0000-0000-0000") == 404
+    entry = proxy.admin.get("/loom/api/admin/ledger", params={"user_id": winner, "kind": "redeem"}).json()["items"]
+    assert [(item["amount"], item["balance_after"]) for item in entry] == [(2, 2)]
+
+    assert proxy.admin.post("/loom/api/admin/codes/disable", json={"batch_id": batch_id}).json() == {"disabled": 1}
+    assert redeem(winner_keys[winner], spare) == 409
+    listed = proxy.admin.get("/loom/api/admin/codes", params={"batch_id": batch_id}).json()["items"]
+    assert {(item["status"], item["used_by"]) for item in listed} == {("used", winner), ("disabled", None)}
+
+
+def test_codes_that_cannot_be_redeemed(proxy: Proxy, new_user: NewUser) -> None:
+    _, (expired,) = make_codes(proxy, expires_at="2020-01-01T00:00:00Z")
+    _, (valid,) = make_codes(proxy)
+    with proxy.as_key(proxy.key_for(new_user(0))) as client:
+        assert client.post("/loom/api/me/redeem", json={"code": expired}).status_code == 409
+        assert client.get("/loom/api/admin/codes/batches").status_code in (401, 403)
+        assert client.post("/loom/api/admin/codes/batches", json={"amount": "9", "count": 1}).status_code in (401, 403)
+    with proxy.as_key(proxy.key_for(new_user(None))) as client:
+        assert client.post("/loom/api/me/redeem", json={"code": valid}).status_code == 409
+    with proxy.as_key(proxy.key_for(new_user(0))) as client:
+        assert client.post("/loom/api/me/redeem", json={"code": valid}).status_code == 200
+
+
+@contextmanager
+def registration(proxy: Proxy, mode: str) -> Iterator[httpx.Client]:
+    before = proxy.admin.get("/loom/api/registration").json()["mode"]
+    proxy.admin.put("/loom/api/admin/settings", json={"registration": mode}).raise_for_status()
+    try:
+        with httpx.Client(base_url=proxy.admin.base_url, timeout=60) as visitor:
+            assert visitor.get("/loom/api/registration").json() == {"mode": mode}
+            yield visitor
+    finally:
+        proxy.admin.put("/loom/api/admin/settings", json={"registration": before}).raise_for_status()
+
+
+def test_registration_needs_what_the_administrator_chose(proxy: Proxy) -> None:
+    _, (code,) = make_codes(proxy, amount="3")
+    account = {"email": f"loom-test-{uuid.uuid4()}@example.com", "password": f"Own-{uuid.uuid4()}"}
+    created = []
+
+    def register(visitor: httpx.Client, **change: object) -> int:
+        response = visitor.post("/loom/api/register", json={**account, **change})
+        if response.is_success:
+            created.append(response.json()["user_id"])
+        return response.status_code
+
+    try:
+        with registration(proxy, "closed") as visitor:
+            assert register(visitor, code=code) == 403
+        with registration(proxy, "code") as visitor:
+            assert register(visitor) == 422
+            assert register(visitor, code="0000-0000-0000-0000") == 404
+            assert register(visitor, code=code, password="short") == 400
+            assert register(visitor, code=code, user_role="proxy_admin") == 422
+            assert register(visitor, code=code) == 200
+            assert proxy.balance(created[0])["available"] == 3
+            assert register(visitor, code=code, email=f"loom-test-{uuid.uuid4()}@example.com") == 409
+            login = visitor.post("/v2/login", json={"username": account["email"], "password": account["password"]})
+            assert login.status_code == 200
+        with registration(proxy, "open") as visitor:
+            assert register(visitor, email=account["email"].upper()) in (400, 409)
+            assert register(visitor, email=f"loom-test-{uuid.uuid4()}@example.com") == 200
+            assert proxy.balance(created[1])["available"] == 0
+            assert proxy.chat(proxy.key_for(created[1])) >= 400
+        users = [
+            proxy.admin.get("/loom/api/admin/users", params={"search": user_id}).json()["items"][0]
+            for user_id in created
+        ]
+        assert {user["user_role"] for user in users} == {"internal_user"}
+    finally:
+        if created:
+            proxy.admin.post("/user/delete", json={"user_ids": created}).raise_for_status()

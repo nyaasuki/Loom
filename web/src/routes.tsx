@@ -14,6 +14,12 @@ const root = createRootRoute({ component: Outlet });
 
 const login = createRoute({ getParentRoute: () => root, path: "/login", component: Login });
 
+const register = createRoute({
+  getParentRoute: () => root,
+  path: "/register",
+  component: lazy(() => import("./pages/register"), "Register"),
+});
+
 const firstPassword = createRoute({
   getParentRoute: () => root,
   path: "/password",
@@ -67,6 +73,7 @@ const adminPages = [
     validateSearch: forUser,
     component: lazy(() => import("./pages/admin/keys"), "AdminKeys"),
   }),
+  createRoute({ ...page("/codes"), component: lazy(() => import("./pages/admin/codes"), "Codes") }),
   createRoute({ ...page("/models"), component: lazy(() => import("./pages/admin/models"), "AdminModels") }),
   createRoute({ ...page("/prices"), component: lazy(() => import("./pages/admin/prices"), "Prices") }),
   createRoute({
@@ -86,6 +93,7 @@ const notFound = () => <p className="p-8">没有这个页面。请从左侧导�
 export const router = createRouter({
   routeTree: root.addChildren([
     login,
+    register,
     firstPassword,
     shell.addChildren([...userPages, admin.addChildren([...adminPages])]),
   ]),

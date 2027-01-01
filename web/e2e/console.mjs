@@ -118,6 +118,69 @@ async function changeModel(page) {
   await row.waitFor({ state: "detached" });
 }
 
+/** A visitor registers with one code and tops up with another. */
+async function registerWithCodes(admin) {
+  const visitorEmail = `loom-e2e-visitor-${Date.now()}@example.com`;
+  await visit(admin, "admin-codes-empty", "/admin/codes");
+  const mode = admin.getByRole("group", { name: "自助注册" });
+  await mode.getByRole("button", { name: "凭兑换码" }).click();
+  await admin.getByText("有兑换码的人可以在登录页注册").waitFor();
+  await admin.getByRole("button", { name: "生成兑换码" }).click();
+  await admin.getByLabel("面额（美元）").fill("4");
+  await admin.getByLabel("数量").fill("3");
+  await admin.getByLabel("备注（可选）").fill(visitorEmail);
+  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  const [first, second] = (await admin.getByRole("textbox", { name: "兑换码" }).inputValue()).split("\n");
+  await admin.getByRole("button", { name: "我已保存" }).click();
+
+  const visitor = await openPage();
+  await visitor.goto(`${url}/loom/login`);
+  await visitor.getByRole("link", { name: "没有账号，去注册" }).click();
+  await visitor.getByRole("heading", { name: "注册 Loom" }).waitFor();
+  await visitor.getByLabel("邮箱").fill(visitorEmail);
+  await visitor.getByLabel("密码").fill(`Own-${crypto.randomUUID()}`);
+  await visitor.getByLabel("兑换码").fill(first);
+  if (shots) await visitor.screenshot({ path: join(shots, "register.png") });
+  await visitor.getByRole("button", { name: "注册" }).click();
+  await visitor.getByText("$4.00", { exact: true }).first().waitFor();
+
+  const redeem = async (code) => {
+    await visitor.getByRole("button", { name: "使用兑换码" }).click();
+    await visitor.getByRole("dialog").getByLabel("兑换码").fill(code);
+    await visitor.getByRole("dialog").locator("button[type=submit]").click();
+  };
+  await redeem(second.toLowerCase());
+  await visitor.getByText("$8.00", { exact: true }).first().waitFor();
+  expectedFailure = true;
+  await redeem("0000-0000-0000-0000");
+  await visitor.getByText("没有这个兑换码").waitFor();
+  expectedFailure = false;
+  await visit(visitor, "user-ledger-redeemed", "/ledger");
+  assert.equal(await visitor.getByRole("cell", { name: "兑换", exact: true }).count(), 2);
+
+  const batch = admin.getByRole("row", { name: visitorEmail });
+  await admin.reload();
+  await batch.getByText("2 / 3").waitFor();
+  await batch.getByRole("button", { name: "查看" }).click();
+  await admin.getByRole("dialog").getByText(visitorEmail).first().waitFor();
+  if (shots) await admin.screenshot({ path: join(shots, "admin-codes-batch.png") });
+  await admin.getByRole("button", { name: "关闭", exact: true }).last().click();
+  await batch.getByRole("button", { name: "停用" }).click();
+  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  await batch.getByRole("button", { name: "停用" }).waitFor({ state: "detached" });
+  await mode.getByRole("button", { name: "关闭" }).click();
+  await admin.getByText("只有管理员能新建用户").waitFor();
+  await visitor.context().clearCookies();
+  await visitor.goto(`${url}/loom/register`);
+  await visitor.getByText("现在不开放注册").waitFor();
+
+  await visit(admin, "admin-users-registered", "/admin/users");
+  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(visitorEmail);
+  await admin.getByRole("row", { name: visitorEmail }).getByRole("button", { name: "删除" }).click();
+  await admin.getByRole("dialog").getByRole("button", { name: "删除用户" }).click();
+  await admin.getByText("没有符合条件的用户。").waitFor();
+}
+
 try {
   const admin = await openPage();
   expectedFailure = true;
@@ -148,9 +211,10 @@ try {
   });
   await admin.getByRole("row", { name: email }).getByText("测试用户").waitFor();
 
-  const user = await openPage();
+  const user = await openPage({ colorScheme: "dark" });
   await signIn(user, email, firstPassword);
   await user.waitForURL("**/loom/password");
+  assert.equal(await user.locator("html").getAttribute("data-theme"), "light", "the console starts in light mode");
   await user.getByLabel("当前密码").fill(firstPassword);
   await user.getByLabel("新密码", { exact: true }).fill(ownPassword);
   await user.getByLabel("再次输入新密码").fill(ownPassword);
@@ -255,6 +319,8 @@ try {
   ]) {
     await visit(admin, name, path);
   }
+
+  await registerWithCodes(admin);
 
   await visit(admin, "admin-users-after", "/admin/users");
   await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);

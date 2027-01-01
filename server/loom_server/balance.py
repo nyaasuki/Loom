@@ -17,9 +17,10 @@ from loom_server import upstream
 from loom_server.upstream import Row
 
 Kind = Literal["topup", "deduct", "clear", "limit", "unlimit"]
+EntryKind = Literal[Kind, "redeem"]
 Amount = Annotated[Decimal, Field(ge=0, le=1_000_000, decimal_places=8)]
 
-_ENTRY: Final = (
+ENTRY: Final = (
     "id::int8 AS id, user_id, kind, amount::float8 AS amount, balance_after::float8 AS balance_after, "
     "note, operator_id, created_at"
 )
@@ -38,7 +39,7 @@ WITH updated AS (
 )
 INSERT INTO loom.balance_entry (user_id, kind, amount, balance_after, note, operator_id, idempotency_key)
 SELECT user_id, $3, ($2::text)::numeric, balance::numeric, $4, $5, $6 FROM updated
-RETURNING {_ENTRY}
+RETURNING {ENTRY}
 """
 
 # $1 user, $2 note, $3 operator, $4 idempotency key
@@ -51,7 +52,7 @@ WITH updated AS (
 )
 INSERT INTO loom.balance_entry (user_id, kind, amount, balance_after, note, operator_id, idempotency_key)
 SELECT user_id, 'unlimit', 0, NULL, $2, $3, $4 FROM updated
-RETURNING {_ENTRY}
+RETURNING {ENTRY}
 """
 
 
@@ -68,7 +69,7 @@ WITH before AS (
 )
 INSERT INTO loom.balance_entry (user_id, kind, amount, balance_after, note, operator_id, idempotency_key)
 SELECT user_id, 'clear', amount::numeric, 0, $3, $4, $5 FROM updated
-RETURNING {_ENTRY}
+RETURNING {ENTRY}
 """
 
 
@@ -164,7 +165,7 @@ async def _write(
 
 async def _entry_for(idempotency_key: str) -> Row | None:
     rows: Final = await upstream.query(
-        f"SELECT {_ENTRY} FROM loom.balance_entry WHERE idempotency_key = $1", idempotency_key
+        f"SELECT {ENTRY} FROM loom.balance_entry WHERE idempotency_key = $1", idempotency_key
     )
     return rows[0] if rows else None
 
@@ -179,14 +180,14 @@ def _same_change(entry: Row, change: BalanceChange, amount: Decimal) -> Row:
 @dataclass(frozen=True, slots=True)
 class LedgerFilter:
     user_id: str | None = None
-    kind: Kind | None = None
+    kind: EntryKind | None = None
     since: datetime | None = None
     until: datetime | None = None
 
 
 async def ledger(wanted: LedgerFilter, page: int, page_size: int) -> Row:
     rows: Final = await upstream.query(
-        f"SELECT entry.*, u.user_email FROM (SELECT {_ENTRY}, count(*) OVER ()::int AS total FROM loom.balance_entry "
+        f"SELECT entry.*, u.user_email FROM (SELECT {ENTRY}, count(*) OVER ()::int AS total FROM loom.balance_entry "
         "WHERE ($1::text IS NULL OR user_id = $1) AND ($2::text IS NULL OR kind = $2) "
         "AND ($3::text IS NULL OR created_at >= ($3::text)::timestamptz) "
         "AND ($4::text IS NULL OR created_at < ($4::text)::timestamptz) "

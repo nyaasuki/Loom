@@ -8,6 +8,7 @@ import { type Column, PagedTable } from "@/ui/table";
 
 const kinds: Record<LedgerEntry["kind"], string> = {
   topup: "充值",
+  redeem: "兑换",
   deduct: "扣减",
   clear: "清零",
   limit: "改为按余额限制",
@@ -15,7 +16,8 @@ const kinds: Record<LedgerEntry["kind"], string> = {
 };
 
 function Amount({ entry }: { entry: LedgerEntry }) {
-  if (entry.kind === "topup") return <span className="text-fern">+{money(entry.amount)}</span>;
+  if (entry.kind === "topup" || entry.kind === "redeem")
+    return <span className="text-fern">+{money(entry.amount)}</span>;
   if (entry.amount < 0) return <span className="text-madder">{money(entry.amount)}</span>;
   return <span className="text-muted">无变动</span>;
 }

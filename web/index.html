@@ -3,13 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <link rel="icon" type="image/svg+xml" href="/loom/icon.svg" />
     <title>Loom</title>
     <script>
-      const choice = localStorage.getItem("loom-theme");
-      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-      document.documentElement.dataset.theme = choice ?? (dark ? "dark" : "light");
+      document.documentElement.dataset.theme = localStorage.getItem("loom-theme") ?? "light";
     </script>
   </head>
   <body>

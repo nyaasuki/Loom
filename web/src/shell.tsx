@@ -17,6 +17,7 @@ const userNav = [
 const adminNav = [
   ["/admin", "概览"],
   ["/admin/users", "用户与余额"],
+  ["/admin/codes", "注册与兑换码"],
   ["/admin/keys", "密钥"],
   ["/admin/models", "模型"],
   ["/admin/prices", "价格同步"],

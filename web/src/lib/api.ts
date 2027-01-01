@@ -36,6 +36,16 @@ const translations: readonly (readonly [RegExp, string])[] = [
   [/already limited by balance/, "该用户已经按余额限制。"],
   [/User with email .* already exists|user_email.*exists/i, "这个邮箱已经有账号了。"],
   [/key with alias .* already exists/i, "已经有同名的密钥，请换一个名称。"],
+  [/^This code does not exist/, "没有这个兑换码，请检查是否输错。"],
+  [/^This code is used/, "这个兑换码已经用过了。"],
+  [/^This code is expired/, "这个兑换码已经过期。"],
+  [/^This code is disabled/, "这个兑换码已经停用。"],
+  [/has no spending limit, so it does not need/, "你的账号不限额度，不需要兑换。"],
+  [/^Registration is closed/, "现在不开放注册，请联系管理员。"],
+  [/^A code is required to register/, "请填写兑换码。"],
+  [/^Too many accounts were created/, "这个网络注册的账号太多，请一小时后再试。"],
+  [/^Password does not meet the required policy/, "密码不符合要求。"],
+  [/^This password appears in known data breaches/, "这个密码在已知的泄露数据里出现过，请换一个。"],
   [/Current password is incorrect/i, "当前密码不正确。"],
 ];
 
