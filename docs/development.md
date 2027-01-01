@@ -21,6 +21,8 @@ litellm --config ../deploy/proxy.yaml --port 4000
 
 LiteLLM 官方网页端 `/ui` 已停用，访问会跳转到 `/loom/`。设置环境变量 `LOOM_KEEP_UPSTREAM_UI=true` 可以恢复。
 
+控制台接口的字段写在 [api.md](api.md)。
+
 ## 测试
 
 ```bash

@@ -5,13 +5,16 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from loom_server import (
+    accounts,
     balance,
     channels,
+    checks,
     groups,
     keys,
     pricing,
     redeem,
     registration,
+    requests,
     routing,
     settings,
     upstream,
@@ -25,18 +28,19 @@ Page = Annotated[int, Query(ge=1)]
 PageSize = Annotated[int, Query(ge=1, le=200)]
 Admin = Annotated[str, Depends(require_admin)]
 
-_USERS: Final = """
+_USERS: Final = f"""
 WITH matching AS (
     SELECT u.user_id, u.user_email, u.user_alias, u.user_role, u.created_at, u.spend, u.max_budget,
            u.models, u.rpm_limit::int8 AS rpm_limit, u.tpm_limit::int8 AS tpm_limit,
            u.max_budget - u.spend AS available,
            COALESCE((SELECT jsonb_object_agg(a.group_id, a.allowed) FROM loom.group_access a
-                     WHERE a.user_id = u.user_id), '{}') AS groups
-    FROM "LiteLLM_UserTable" u
+                     WHERE a.user_id = u.user_id), '{{}}') AS groups,
+           {balance.FULL} AS "full", p.low_balance_threshold::float8 AS low_balance_threshold
+    FROM "LiteLLM_UserTable" u LEFT JOIN loom.user_setting p ON p.user_id = u.user_id
     WHERE ($1::text = '' OR u.user_id ILIKE '%' || $1 || '%' OR u.user_email ILIKE '%' || $1 || '%'
            OR u.user_alias ILIKE '%' || $1 || '%')
       AND ($2::text = 'all' OR ($2 = 'unlimited' AND u.max_budget IS NULL)
-           OR ($2 = 'low' AND u.max_budget - u.spend < ($3::text)::float8))
+           OR ($2 = 'low' AND u.max_budget - u.spend < COALESCE(p.low_balance_threshold, ($3::text)::numeric)::float8))
 )
 SELECT m.*, count(*) OVER ()::int AS total,
        (SELECT count(*)::int FROM "LiteLLM_VerificationToken" k
@@ -49,10 +53,12 @@ LIMIT $4::int OFFSET $5::int
 _TOTALS: Final = """
 SELECT count(*)::int AS users,
        count(*) FILTER (WHERE max_budget IS NULL)::int AS unlimited_users,
-       count(*) FILTER (WHERE max_budget - spend < ($1::text)::float8)::int AS low_balance_users,
+       count(*) FILTER (
+           WHERE max_budget - spend < COALESCE(low_balance_threshold, ($1::text)::numeric)::float8
+       )::int AS low_balance_users,
        COALESCE(sum(GREATEST(max_budget - spend, 0)), 0)::float8 AS available,
        COALESCE(sum(spend), 0)::float8 AS spend
-FROM "LiteLLM_UserTable"
+FROM "LiteLLM_UserTable" LEFT JOIN loom.user_setting USING (user_id)
 """
 
 _OWNERLESS_KEYS: Final = """
@@ -65,6 +71,7 @@ class SettingsChange(BaseModel):
 
     low_balance_threshold: float | None = Field(default=None, ge=0, le=1_000_000)
     registration: settings.Registration | None = None
+    model_check_hours: int | None = Field(default=None, ge=0, le=720)
 
 
 class Code(BaseModel):
@@ -102,17 +109,42 @@ Caller = Annotated[Row, Depends(current_user)]
 
 
 @router.get("/me")
-async def me(caller: Caller) -> Row:
+async def me(request: Request, caller: Caller) -> Row:
     user_id: Final = str(caller["user_id"])
+    threshold, own_threshold = await accounts.threshold_of(user_id)
+    await accounts.note_session(request)
     return {
         "user_id": user_id,
         "email": caller["user_email"],
         "alias": caller["user_alias"],
         "role": caller["user_role"],
         "models": caller["models"],
-        "low_balance_threshold": (await settings.read_settings()).low_balance_threshold,
+        "low_balance_threshold": threshold,
+        "own_low_balance_threshold": own_threshold,
         "balance": asdict(await balance.read_balance(user_id)),
     }
+
+
+@router.patch("/me")
+async def change_me(request: Request, caller: Caller, change: accounts.OwnSettings) -> Row:
+    await accounts.change_own(request, str(caller["user_id"]), change)
+    return {"user_id": caller["user_id"]}
+
+
+@router.get("/me/sessions")
+async def my_sessions(request: Request, caller: Caller) -> Row:
+    return await accounts.sessions(request, str(caller["user_id"]))
+
+
+@router.delete("/me/sessions")
+async def end_my_other_sessions(request: Request, caller: Caller) -> Row:
+    return {"ended": await accounts.end_other_sessions(request, str(caller["user_id"]))}
+
+
+@router.delete("/me/sessions/{session}")
+async def end_my_session(caller: Caller, session: str) -> Row:
+    await accounts.end_session(str(caller["user_id"]), session)
+    return {"ended": 1}
 
 
 @router.get("/me/ledger")
@@ -151,6 +183,26 @@ async def my_groups(caller: Caller) -> Row:
 @router.get("/me/logs")
 async def my_logs(request: Request, caller: Caller, wanted: Annotated[usage.LogFilter, Query()]) -> Row:
     return await usage.own_logs(request.app, str(caller["user_id"]), wanted)
+
+
+@router.get("/me/requests")
+async def my_requests(caller: Caller, wanted: Annotated[requests.WantedPage, Query()]) -> Row:
+    return await requests.listed(wanted, str(caller["user_id"]), for_admin=False)
+
+
+@router.get("/me/requests/latest")
+async def my_latest_requests(caller: Caller, wanted: Annotated[requests.Newer, Query()]) -> Row:
+    return await requests.latest(wanted, str(caller["user_id"]), for_admin=False)
+
+
+@router.get("/me/requests/over-time")
+async def my_requests_over_time(caller: Caller, wanted: Annotated[requests.WantedParts, Query()]) -> Row:
+    return await requests.over_time(wanted, str(caller["user_id"]))
+
+
+@router.get("/me/requests/by-group")
+async def my_requests_by_group(caller: Caller, key: str | None = None) -> Row:
+    return await requests.by_group(str(caller["user_id"]), key)
 
 
 @router.get("/me/activity")
@@ -195,6 +247,31 @@ async def overview(request: Request, _: Admin) -> Row:
             "unpriced_models": sorted({str(model["name"]) for model in models if not model["priced"]}),
         },
     }
+
+
+@router.get("/admin/requests")
+async def all_requests(_: Admin, wanted: Annotated[requests.AdminPage, Query()]) -> Row:
+    return await requests.listed(wanted, wanted.user_id, for_admin=True)
+
+
+@router.get("/admin/requests/latest")
+async def all_latest_requests(_: Admin, wanted: Annotated[requests.Newer, Query()]) -> Row:
+    return await requests.latest(wanted, None, for_admin=True)
+
+
+@router.get("/admin/requests/over-time")
+async def all_requests_over_time(_: Admin, wanted: Annotated[requests.AdminParts, Query()]) -> Row:
+    return await requests.over_time(wanted, wanted.user_id)
+
+
+@router.get("/admin/requests/by-group")
+async def all_requests_by_group(_: Admin, key: str | None = None) -> Row:
+    return await requests.by_group(key=key)
+
+
+@router.get("/admin/traffic")
+async def traffic(_: Admin, since: AwareDatetime, limit: Annotated[int, Query(ge=1, le=10_000)] = 2_000) -> Row:
+    return await requests.traffic(since, limit)
 
 
 @router.get("/admin/users")
@@ -271,6 +348,16 @@ async def update_settings(_: Admin, change: SettingsChange) -> Row:
 @router.get("/admin/models")
 async def models(request: Request, _: Admin) -> Row:
     return {"items": await _configured_models(request)}
+
+
+@router.get("/admin/models/health")
+async def model_health(_: Admin, days: Annotated[int, Query(ge=1, le=30)] = 7) -> Row:
+    return {**await checks.history(days), "every_hours": (await settings.read_settings()).model_check_hours}
+
+
+@router.post("/admin/models/{model_id}/check")
+async def check_model(request: Request, _: Admin, model_id: str) -> Row:
+    return await checks.check(request.app, model_id)
 
 
 @router.put("/admin/models/{model_id}/channel")
@@ -370,6 +457,12 @@ async def uncap_session(request: Request, _: Admin) -> Row:
 async def set_key_groups(request: Request, _: Admin, token: str, wanted: KeyGroups) -> Row:
     await keys.set_groups(request, token, wanted.groups)
     return {"token": token}
+
+
+@router.put("/admin/users/low-balance")
+async def set_user_threshold(_: Admin, wanted: accounts.UserThreshold) -> Row:
+    await accounts.set_threshold(wanted.user_id, wanted.low_balance_threshold)
+    return {"user_id": wanted.user_id}
 
 
 @router.put("/admin/users/groups")

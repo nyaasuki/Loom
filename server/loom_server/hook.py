@@ -27,4 +27,4 @@ async def install() -> None:
     privacy.hide_sources(app)
     route_by_group(routing.pick, routing.permits, routing.trail, failures.kind_of, failures.tell)
     charge_by_group(routing.charge, routing.trail, routing.highest_ratio)
-    jobs.start()
+    jobs.start(app)

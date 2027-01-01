@@ -1,6 +1,7 @@
 """The only module that imports LiteLLM internals. When an upstream upgrade breaks Loom, fix it here."""
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
@@ -46,6 +47,11 @@ async def query(sql: str, *args: object) -> Sequence[Row]:
     if proxy_server.prisma_client is None:
         raise HTTPException(503, "Loom needs a database. Set DATABASE_URL.")
     return await proxy_server.prisma_client.db.query_raw(sql, *args)
+
+
+def parsed(value: object) -> object:
+    """JSON columns arrive as text or already read, depending on LiteLLM's database driver."""
+    return json.loads(value) if isinstance(value, str) else value
 
 
 async def live_spend(user_id: str, recorded: float, granted: float | None) -> float:
@@ -148,7 +154,7 @@ class Served:
 
 @dataclass(frozen=True, slots=True)
 class Step:
-    """One stop on a request's way. group is null outside any channel. deployment is for administrators."""
+    """One stop on a request's way. group is null outside any channel. Deployment and channel are for administrators."""
 
     model: str
     group: str | None
@@ -158,6 +164,7 @@ class Step:
     kind: str | None = None
     code: int | None = None
     seconds: float | None = None
+    channel: str | None = None
 
 
 @dataclass(slots=True)
@@ -172,7 +179,7 @@ class _Progress:
 _progress: Final[WeakKeyDictionary[object, _Progress]] = WeakKeyDictionary()
 
 KEY_GROUPS: Final = "loom_groups"
-_CONSOLE_TEAM: Final = "litellm-dashboard"
+CONSOLE_TEAM: Final = "litellm-dashboard"
 # LiteLLM saves what this part of the metadata holds with the request.
 LOG_NOTES: Final = "spend_logs_metadata"
 CHARGED: Final = "loom_charge"
@@ -203,7 +210,7 @@ def _asked(request: Row) -> Asked:
 
 
 def _is_console(place: Row) -> bool:
-    return place.get("user_api_key_team_id") == _CONSOLE_TEAM
+    return place.get("user_api_key_team_id") == CONSOLE_TEAM
 
 
 def _places(request: Row) -> tuple[Row, ...]:
@@ -439,6 +446,23 @@ async def deployments(app: FastAPI) -> Sequence[Row]:
     return (await _call_as_proxy(app, "GET", "/v1/model/info")).json()["data"]
 
 
+async def check_model(app: FastAPI, model_id: str) -> str | None:
+    """Sends the model a small request. Returns the provider's error, or None when it answered."""
+    try:
+        result: Final = (await _call_as_proxy(app, "GET", "/health", params={"model_id": model_id})).json()
+    except HTTPException as refused:
+        # LiteLLM answers 503 when the model failed, with the same body.
+        if refused.status_code != 503 or not isinstance(refused.detail, dict):
+            raise
+        endpoints: Final = refused.detail.get("unhealthy_endpoints") or ({},)
+        return str(endpoints[0].get("error") or "The model did not answer")
+    return None if result["healthy_count"] else "The model did not answer"
+
+
+async def rename_user(app: FastAPI, user_id: str, alias: str) -> None:
+    await _call_as_proxy(app, "POST", "/user/update", json={"user_id": user_id, "user_alias": alias})
+
+
 async def request_logs(app: FastAPI, query: Row) -> Row:
     return (await _call_as_proxy(app, "GET", "/spend/logs/v2", params=query)).json()
 
@@ -478,7 +502,7 @@ async def console_session(request: Request) -> str | None:
     rows: Final = await query(
         'SELECT token FROM "LiteLLM_VerificationToken" WHERE token = $1 AND team_id = $2',
         hash_token(credential),
-        _CONSOLE_TEAM,
+        CONSOLE_TEAM,
     )
     return str(rows[0]["token"]) if rows else None
 

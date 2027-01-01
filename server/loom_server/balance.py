@@ -5,7 +5,7 @@ the user is not limited. Every change goes through one SQL statement that also w
 two cannot disagree, and a repeated idempotency key rolls the whole statement back.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Final, Literal
@@ -24,6 +24,12 @@ ENTRY: Final = (
     "id::int8 AS id, user_id, kind, amount::float8 AS amount, balance_after::float8 AS balance_after, "
     "note, operator_id, created_at"
 )
+
+# For a query over "LiteLLM_UserTable" u.
+FULL: Final = """
+(SELECT CASE WHEN u.max_budget IS NOT NULL THEN e.balance_after::float8 END FROM loom.balance_entry e
+ WHERE e.user_id = u.user_id AND e.kind IN ('topup', 'redeem') ORDER BY e.id DESC LIMIT 1)
+"""
 
 # $1 user, $2 signed amount, $3 kind, $4 note, $5 operator, $6 idempotency key
 _CREDIT: Final = f"""
@@ -88,6 +94,8 @@ class Balance:
     granted: float | None
     spend: float
     available: float | None
+    # What was available right after money was last added. Null when unlimited or never topped up.
+    full: float | None = None
 
 
 def balance_of(granted: float | None, spend: float) -> Balance:
@@ -112,11 +120,14 @@ def signed_amount(change: BalanceChange) -> Decimal:
 
 
 async def read_balance(user_id: str) -> Balance:
-    rows: Final = await upstream.query('SELECT max_budget, spend FROM "LiteLLM_UserTable" WHERE user_id = $1', user_id)
+    rows: Final = await upstream.query(
+        f'SELECT max_budget, spend, {FULL} AS "full" FROM "LiteLLM_UserTable" u WHERE user_id = $1', user_id
+    )
     if not rows:
         raise HTTPException(404, f"User {user_id} does not exist")
     granted: Final = _float_or_none(rows[0]["max_budget"])
-    return balance_of(granted, await upstream.live_spend(user_id, float(rows[0]["spend"]), granted))
+    spend: Final = await upstream.live_spend(user_id, float(rows[0]["spend"]), granted)
+    return replace(balance_of(granted, spend), full=_float_or_none(rows[0]["full"]))
 
 
 async def change_balance(change: BalanceChange, operator_id: str, idempotency_key: str) -> Row:

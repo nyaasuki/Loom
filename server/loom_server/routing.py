@@ -156,6 +156,7 @@ class Plan:
                 attempt.kind,
                 attempt.code,
                 attempt.seconds,
+                attempt.channel,
             )
 
         stops: Final = tuple((a, self._group(asked, a.model, a.channel)) for a in attempts)
@@ -168,7 +169,7 @@ class Plan:
             failures = tuple(failed(a, group) for a, found in stops if found == (group,) and a.model == model)
             steps.extend(failures)
             if answered and answering == (group,):
-                return (*steps, Step(model, *name, "answered", answered.deployment))
+                return (*steps, Step(model, *name, "answered", answered.deployment, channel=answered.channel))
             if not failures:
                 steps.append(Step(model, *name, "skipped"))
         return tuple(steps)

@@ -14,6 +14,8 @@ class LoomSettings(BaseModel):
     low_balance_threshold: float = Field(default=1.0, ge=0, le=1_000_000)
     registration: Registration = "closed"
     price_sync_started: bool = False
+    # Zero turns scheduled tests of all models off.
+    model_check_hours: int = Field(default=0, ge=0, le=720)
 
 
 async def read_settings() -> LoomSettings:
