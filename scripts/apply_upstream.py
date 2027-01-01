@@ -32,21 +32,20 @@ def unpackaged(pyproject: Path) -> tuple[Path, ...]:
 
 def apply(source: Path, installed: Path) -> tuple[str, ...]:
     skipped: Final = unpackaged(source / "pyproject.toml")
-    files: Final = {
-        path.relative_to(source / "litellm"): path
-        for path in (source / "litellm").rglob("*")
-        if path.is_file()
-        and "__pycache__" not in path.parts
-        and not any(path.relative_to(source).is_relative_to(skip) for skip in skipped)
-    }
+
+    def packaged(name: Path) -> bool:
+        return "__pycache__" not in name.parts and not any(("litellm" / name).is_relative_to(skip) for skip in skipped)
+
+    found: Final = ((path.relative_to(source / "litellm"), path) for path in (source / "litellm").rglob("*"))
+    files: Final = {name: path for name, path in found if path.is_file() and packaged(name)}
     changed: Final = [
         name
         for name, path in files.items()
         if not (installed / name).is_file() or not filecmp.cmp(path, installed / name, shallow=False)
     ]
-    removed: Final = [
-        path.relative_to(installed) for path in installed.rglob("*.py") if path.relative_to(installed) not in files
-    ]
+    # The official image adds folders that the wheel leaves out, such as enterprise/. Those are not ours to remove.
+    present: Final = (path.relative_to(installed) for path in installed.rglob("*.py"))
+    removed: Final = [name for name in present if packaged(name) and name not in files]
     for name in changed:
         (installed / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(files[name], installed / name)

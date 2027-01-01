@@ -25,12 +25,14 @@ def test_only_our_changes_reach_the_installed_package(tmp_path: Path) -> None:
         },
     )
     installed: Final = write(
-        tmp_path / "installed", {"same.py": "A = 1\n", "edited.py": "A = 1\n", "gone.py": "", "_rust.abi3.so": "binary"}
+        tmp_path / "installed",
+        {"same.py": "A = 1\n", "edited.py": "A = 1\n", "gone.py": "", "ui/server.py": "", "_rust.abi3.so": "binary"},
     )
     apply: Final = runpy.run_path(str(SCRIPTS / "apply_upstream.py"))["apply"]
     assert apply(source, installed) == ("changed added/new.py", "changed edited.py", "removed gone.py")
     assert (installed / "edited.py").read_text() == "A = 2\n"
     assert (installed / "_rust.abi3.so").exists()
+    assert (installed / "ui/server.py").exists()
     assert apply(source, installed) == ()
 
 
