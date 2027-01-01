@@ -1,14 +1,17 @@
 """Teams against a running proxy: one balance, its members, and keys that spend it."""
 
+import json
 import uuid
 from collections.abc import Callable, Iterator
 
 import httpx
 import pytest
 from conftest import Proxy
+from outside import web_server
 from test_console_live import eventually, today
 from test_groups_live import NewUser, Shop, shop  # noqa: F401  # shop is a fixture
 from test_live import signed_in
+from test_mail_live import settings
 
 Change = Callable[..., httpx.Response]
 
@@ -174,3 +177,16 @@ def test_deleting_an_account_or_team_ends_its_team_keys(
         assert proxy.admin.delete(f"/loom/api/admin/teams/{team}").status_code == 200
         assert shop.answer(kept) == 401
         assert staying.get("/loom/api/me/teams").json()["items"] == []
+
+
+def test_a_teams_low_balance_is_announced(proxy: Proxy, team: str, change: Change) -> None:
+    with web_server() as (url, hooks), settings(proxy, low_balance_threshold=5, webhook_url=f"{url}/hook"):
+
+        def levels() -> list[str]:
+            teams = (told for hook in hooks for told in json.loads(hook["body"]).get("teams", ()))
+            return [told["level"] for told in teams if told["team_id"] == team]
+
+        change("topup", "4")
+        eventually(lambda: levels() == ["low"], 90)
+        change("clear")
+        eventually(lambda: levels() == ["low", "empty"], 90)

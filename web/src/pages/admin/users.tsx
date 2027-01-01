@@ -225,7 +225,7 @@ function Available({ user, threshold }: { user: User; threshold: number }) {
   );
 }
 
-type Change = Exclude<LedgerEntry["kind"], "redeem">;
+type Change = Exclude<LedgerEntry["kind"], "redeem" | "payment">;
 
 const changeText: Record<Change, { title: string; submit: string; done: string; effect?: string }> = {
   topup: { title: "充值", submit: "充值", done: "已充值" },
