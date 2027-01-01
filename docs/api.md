@@ -25,6 +25,7 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 | `spend` `prompt_tokens` `completion_tokens` | 花费、输入和输出 tokens |
 | `failed` | 是否失败 |
 | `moved` | 是否经过了不止一个分组或模型，被跳过的也算 |
+| `team_id` `team_name` | 用团队密钥发出的请求属于哪个团队，花的是团队余额。为空表示花自己的余额 |
 | `charge` | `{group, name, ratio}`，实际收费的分组和倍率。没有走分组时为空 |
 | `steps` | 依次经过的每一步：`{model, group, name, result, kind, code, seconds}`。`result` 是 `answered`、`failed` 或 `skipped`（暂停或到了限速，没有发送） |
 | `error` | 失败时为 `{kind, code, message}`，否则为空 |
@@ -38,6 +39,8 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 | `GET /me/requests/over-time`、`GET /admin/requests/over-time` | 同列表的筛选，加 `parts`（1 到 100，默认 24） | `items`，每段 `{at, requests, failed, moved, spend}`，没有请求的段也在 |
 | `GET /me/requests/by-group`、`GET /admin/requests/by-group` | 可选 `key` | 近 7 天，`items` 每项 `{group, down, answered, failed, skipped, models: [{model, answered, failed, skipped}]}`。一次请求在同一分组里重试多次只算一次 |
 | `GET /admin/traffic` | 必填 `since`，可选 `limit`（默认 2000，最多 10000） | `users` `requests` `spend` 是总数，`items` 按花费从高到低，每项 `{user_id, user_email, user_alias, requests, spend, available}` |
+
+`/me/requests` 开头的接口包含本人用团队密钥发出的请求。列表、`over-time` 和 `ranking` 加 `own_balance=true` 时只算花自己余额的。管理员的对应接口可以按 `user_id`（包括这个人用团队密钥发出的）和 `team_id` 筛选。
 
 `down` 表示这个分组在半小时内最近 3 次都失败，成功回答一次就恢复。
 
@@ -110,7 +113,7 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 
 `GET /me/requests/ranking`、`GET /admin/requests/ranking`
 
-参数同请求列表的筛选，加 `by` 和 `limit`（默认 20，最多 200）。`by` 可以是 `model`、`key`、`group`，管理员另有 `user`、`channel`、`provider`。返回 `total`（一共有几个）和 `items`，按花费从高到低，每项 `{id, name, requests, failed, spend, prompt_tokens, completion_tokens}`。`id` 为空表示没有归属，例如没走分组的请求。`name` 为空表示已经删除或没有名字。
+参数同请求列表的筛选，加 `by` 和 `limit`（默认 20，最多 200）。`by` 可以是 `model`、`key`、`group`，管理员另有 `user`、`team`、`channel`、`provider`。返回 `total`（一共有几个）和 `items`，按花费从高到低，每项 `{id, name, requests, failed, spend, prompt_tokens, completion_tokens}`。`id` 为空表示没有归属，例如没走分组的请求。`name` 为空表示已经删除或没有名字。
 
 ## 公告和接入说明
 
@@ -122,6 +125,31 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 | `GET /me/guide` | `{base_url, text}`。`base_url` 为空时用当前网址。`text` 是管理员在设置 `guide` 里补充的 Markdown |
 
 `body` 和 `text` 里的 HTML 不可信，显示时必须去掉。
+
+## 团队
+
+团队有自己的余额。成员为团队建的密钥只花团队的钱，不动个人余额。管理者（`manager`）管理成员和全部团队密钥，普通成员（`member`）只管自己建的。系统管理员不用加入，就有每个团队的管理者权限。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /me/teams` | 我加入的团队，每项是团队字段加 `role` |
+| `GET /teams/{id}` | 团队字段，加 `manager`（我能不能管理）、`balance`（同 `GET /me` 里的）和 `members`，每个成员 `{user_id, user_email, user_alias, role, created_at, key_count, spend}`。没有加入的团队返回 404 |
+| `POST /teams/{id}/members` | `{email, role}`，只能添加已经注册的账号。没有这个账号返回 404，已经在团队里返回 409 |
+| `PUT /teams/{id}/members/{user_id}` | `{role}` |
+| `DELETE /teams/{id}/members/{user_id}` | 移出成员，他为这个团队建的密钥一起删除。任何人都可以移出自己 |
+| `GET /teams/{id}/keys` | 每项 `{token, key_name, key_alias, spend, max_budget, models, blocked, expires, created_at, last_active, groups, user_id, user_email, user_alias}`，`groups` 是 `{groups, tags}` 或空，`user_id` 是建密钥的人。普通成员只看到自己的 |
+| `POST /teams/{id}/keys` | `{key_alias, models?, max_budget?, duration?, groups?}`，返回 `{key, token}`，完整密钥只显示这一次 |
+| `PATCH /teams/{id}/keys/{token}` | 字段同 `PATCH /me/keys/{token}` |
+| `DELETE /teams/{id}/keys/{token}` | 删除密钥 |
+| `GET /teams/{id}/ledger` | 余额流水，分页 |
+| `GET /teams/{id}/requests`、`/latest`、`/over-time`、`/ranking` | 参数同 `/me/requests`。管理者看全队，普通成员只看自己的。每条请求另有 `user_id` `user_email` `user_alias`，排行的 `by` 另有 `user` |
+| `GET /admin/teams` | 可选 `search`，分页。团队字段：`{id, name, models, rpm_limit, tpm_limit, blocked, created_at, spend, max_budget, available, full, member_count, key_count}` |
+| `POST /admin/teams` | `{name, models?, rpm_limit?, tpm_limit?}`，返回 `{id}`。新团队余额为 0，`models` 为空表示全部模型 |
+| `PATCH /admin/teams/{id}` | 同上，另有 `blocked`（停用）。没写的字段不变 |
+| `DELETE /admin/teams/{id}` | 团队的密钥一起删除，剩余余额作废，流水保留 |
+| `POST /admin/teams/{id}/balance` | `{kind, amount?, note?}`，请求头带 `Idempotency-Key`，规则同用户余额 |
+
+密钥能选哪些分组，看建密钥的人有哪些分组的权限。团队的可用模型和限速由团队决定，不看个人的设置。
 
 ## 管理员操作记录
 

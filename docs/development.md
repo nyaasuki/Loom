@@ -31,6 +31,8 @@ cd server && python -m pytest         # 设置 LOOM_URL、LOOM_MASTER_KEY、LOOM
 npm --prefix web run test:browser     # 两个控制台的浏览器全流程，变量见 web/e2e/console.mjs
 ```
 
+邮件、提醒和在线充值的测试会自己启动假的邮件服务器和 Stripe，代理要先设置 `LOOM_JOB_SECONDS=3` 和 `LOOM_STRIPE_URL=http://127.0.0.1:4998`。代理在容器里时，再给测试设置 `LOOM_TEST_HOST`，值是容器访问本机用的地址。自助注册按地址限制次数，连续运行接口测试前要重启代理。
+
 接口测试和浏览器测试会新建并删除测试用户和模型，还会改价格记录，只能对测试环境运行。每个 PR 都会在 GitHub 上构建镜像并运行全部测试。
 
 ## 修改 LiteLLM
@@ -43,7 +45,7 @@ npm --prefix web run test:browser     # 两个控制台的浏览器全流程，�
 
 镜像以同版本的 LiteLLM 官方镜像为底，构建时把 `upstream/litellm/` 里改过的 Python 文件覆盖进去。`rust/`、`proxy-extras/`（数据库迁移）、`enterprise/`、`ui/` 和依赖列表的改动不会进入镜像，需要改它们时要换成从源码完整构建。
 
-余额等于 `LiteLLM_UserTable.max_budget` 减去 `spend`，所以团队密钥要受用户余额限制，代理配置里必须有 `apply_user_budget_to_team_keys: true`。`deploy/proxy.yaml` 已经设置。
+用户余额等于 `LiteLLM_UserTable.max_budget` 减去 `spend`，团队余额用 `LiteLLM_TeamTable` 里的同名字段。Loom 建的团队密钥不绑定用户，只扣团队余额。直接用 LiteLLM 接口建的、同时属于用户和团队的密钥，要靠代理配置里的 `apply_user_budget_to_team_keys: true` 才受用户余额限制，`deploy/proxy.yaml` 已经设置。
 
 ## 升级 LiteLLM
 
