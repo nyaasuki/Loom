@@ -20,6 +20,7 @@ _LONGEST_TEXT: Final = 200
 
 _RECORDED: Final = (
     "/loom/api/admin/",
+    "/loom/api/teams/",
     "/user/",
     "/key/",
     "/model/",

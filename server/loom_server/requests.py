@@ -9,6 +9,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final, Literal
 
@@ -17,7 +18,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from loom_server import channels, failures, routing, upstream
 from loom_server.privacy import opaque_ids
-from loom_server.upstream import CHARGED, LOG_NOTES, TRAIL, Row, Step
+from loom_server.upstream import CHARGED, LOG_NOTES, MEMBER, TRAIL, Row, Step
 
 _DAYS: Final = 7
 # A request shows up in the log only after it ends, so one that started this long before the cursor can still be new.
@@ -25,6 +26,9 @@ _LONGEST: Final = timedelta(hours=1)
 _DOWN_WINDOW: Final = timedelta(minutes=30)
 _DOWN_AFTER: Final = 3
 _TRAFFIC_LIMIT: Final = 10_000
+_WHO: Final = ("user_id", "user_email", "user_alias")
+
+View = Literal["user", "team", "admin"]
 
 # Steps through groups. Requests from before Loom kept them have none.
 _STEPS: Final = f"""
@@ -36,9 +40,21 @@ _MOVED: Final = f"""
 """
 _FAILED: Final = "l.status IS NOT DISTINCT FROM 'failure'"
 
-# $1 user, $2 since, $3 until, $4 model, $5 stored key, $6 failed or answered, $7 moved
+# A team's key has no user of its own, so the log names the member who made it.
+_MADE_BY: Final = f"l.metadata #>> '{{{LOG_NOTES},{MEMBER}}}'"
+_PERSON: Final = f"""COALESCE(NULLIF(l."user", ''), {_MADE_BY})"""
+
+# $1 a Scope as JSON
+_IN_SCOPE: Final = f"""
+(($1::text)::jsonb->>'user_id' IS NULL OR l."user" = ($1::text)::jsonb->>'user_id')
+AND (($1::text)::jsonb->>'person' IS NULL OR {_PERSON} = ($1::text)::jsonb->>'person')
+AND (($1::text)::jsonb->>'team_id' IS NULL OR l.team_id = ($1::text)::jsonb->>'team_id')
+AND (($1::text)::jsonb->>'made_by' IS NULL OR {_MADE_BY} = ($1::text)::jsonb->>'made_by')
+"""
+
+# $1 scope, $2 since, $3 until, $4 model, $5 stored key, $6 failed or answered, $7 moved
 _MATCHING: Final = f"""
-($1::text IS NULL OR l."user" = $1)
+{_IN_SCOPE}
 AND l."startTime" >= ($2::text)::timestamptz AT TIME ZONE 'UTC'
 AND l."startTime" < ($3::text)::timestamptz AT TIME ZONE 'UTC'
 AND ($4::text IS NULL OR l.model_group = $4)
@@ -56,12 +72,13 @@ l.metadata #> '{{{LOG_NOTES},{CHARGED}}}' AS charge, {_STEPS} AS steps,
 l.metadata #>> '{{error_information,error_class}}' AS error_class,
 l.metadata #>> '{{error_information,error_code}}' AS error_code,
 l.metadata #>> '{{error_information,error_message}}' AS error_message,
-l."user" AS user_id, u.user_email, u.user_alias
+{_PERSON} AS user_id, u.user_email, u.user_alias, NULLIF(l.team_id, '') AS team_id, t.team_alias AS team_name
 """
-_FROM: Final = """
+_FROM: Final = f"""
 FROM "LiteLLM_SpendLogs" l
 LEFT JOIN "LiteLLM_VerificationToken" k ON k.token = l.api_key
-LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = l."user"
+LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = {_PERSON}
+LEFT JOIN "LiteLLM_TeamTable" t ON t.team_id = l.team_id
 """
 
 _COUNT: Final = f'SELECT count(*)::int AS total FROM "LiteLLM_SpendLogs" l WHERE {_MATCHING}'
@@ -71,10 +88,10 @@ ORDER BY l."startTime" DESC, l.request_id DESC LIMIT $8::int OFFSET $9::int
 """
 
 # Rows written in the last moments wait for the next poll, because another worker may still be adding earlier ones.
-# $1 user, $2 cursor time, $3 hash of the cursor's request id, $4 earliest start, $5 limit
+# $1 scope, $2 cursor time, $3 hash of the cursor's request id, $4 earliest start, $5 limit
 _NEWER: Final = f"""
 SELECT {_ROW} {_FROM}
-WHERE ($1::text IS NULL OR l."user" = $1)
+WHERE {_IN_SCOPE}
   AND l."startTime" >= ($4::text)::timestamptz AT TIME ZONE 'UTC'
   AND (l.created_at, md5(l.request_id)) > (($2::text)::timestamptz AT TIME ZONE 'UTC', $3::text)
   AND l.created_at <= now() AT TIME ZONE 'UTC' - interval '2 seconds'
@@ -82,7 +99,7 @@ ORDER BY l.created_at, md5(l.request_id) LIMIT $5::int
 """
 _LATEST: Final = f"""
 SELECT {_ROW} {_FROM}
-WHERE ($1::text IS NULL OR l."user" = $1) AND l."startTime" >= ($2::text)::timestamptz AT TIME ZONE 'UTC'
+WHERE {_IN_SCOPE} AND l."startTime" >= ($2::text)::timestamptz AT TIME ZONE 'UTC'
   AND l.created_at <= now() AT TIME ZONE 'UTC' - interval '2 seconds'
 ORDER BY l.created_at DESC, md5(l.request_id) DESC LIMIT $3::int
 """
@@ -95,13 +112,13 @@ SELECT floor(EXTRACT(EPOCH FROM l."startTime" - (($2::text)::timestamptz AT TIME
 FROM "LiteLLM_SpendLogs" l WHERE {_MATCHING} GROUP BY 1
 """
 
-# $1 user, $2 stored key, $3 since
+# $1 scope, $2 stored key, $3 since
 _BY_GROUP: Final = f"""
 SELECT s->>'group' AS "group", s->>'model' AS model, s->>'result' AS result, count(*)::int AS requests
 FROM (
     SELECT DISTINCT l.request_id, jsonb_build_object('group', s->'group', 'model', s->'model', 'result', s->'result') s
     FROM "LiteLLM_SpendLogs" l, jsonb_array_elements({_STEPS}) s
-    WHERE ($1::text IS NULL OR l."user" = $1) AND ($2::text IS NULL OR l.api_key = $2)
+    WHERE {_IN_SCOPE} AND ($2::text IS NULL OR l.api_key = $2)
       AND l."startTime" >= ($3::text)::timestamptz AT TIME ZONE 'UTC'
 ) step
 WHERE s->>'group' IS NOT NULL GROUP BY 1, 2, 3
@@ -117,21 +134,22 @@ SELECT "group", bool_and(failed) AND count(*) >= $2::int AS down FROM (
 ) recent WHERE age <= $2::int AND "group" IS NOT NULL GROUP BY 1
 """
 
-_TRAFFIC: Final = """
-SELECT l."user" AS user_id, u.user_email, u.user_alias, count(*)::int AS requests, sum(l.spend)::float8 AS spend,
+_TRAFFIC: Final = f"""
+SELECT u.user_id, u.user_email, u.user_alias, count(*)::int AS requests, sum(l.spend)::float8 AS spend,
        (u.max_budget - u.spend)::float8 AS available,
        count(*) OVER ()::int AS all_users, (sum(count(*)) OVER ())::int AS all_requests,
        (sum(sum(l.spend)) OVER ())::float8 AS all_spend
-FROM "LiteLLM_SpendLogs" l JOIN "LiteLLM_UserTable" u ON u.user_id = l."user"
+FROM "LiteLLM_SpendLogs" l JOIN "LiteLLM_UserTable" u ON u.user_id = {_PERSON}
 WHERE l."startTime" >= ($1::text)::timestamptz AT TIME ZONE 'UTC'
-GROUP BY l."user", u.user_email, u.user_alias, u.max_budget, u.spend
+GROUP BY u.user_id, u.user_email, u.user_alias, u.max_budget, u.spend
 ORDER BY spend DESC, requests DESC, user_id LIMIT $2::int
 """
 
 _RANKED: Final[Mapping[str, str]] = {
     "model": "l.model_group",
     "key": "l.api_key",
-    "user": 'l."user"',
+    "user": _PERSON,
+    "team": "l.team_id",
     "provider": "l.custom_llm_provider",
     "group": f"l.metadata #>> '{{{LOG_NOTES},{CHARGED},group}}'",
     "channel": f"(SELECT s->>'channel' FROM jsonb_array_elements({_STEPS}) s WHERE s->>'result' = 'answered' LIMIT 1)",
@@ -149,10 +167,24 @@ def _ranking(by: str) -> str:
                max(l.metadata->>'user_api_key_alias') AS key_alias, count(*) OVER ()::int AS total
         FROM "LiteLLM_SpendLogs" l WHERE {_MATCHING} GROUP BY 1
     )
-    SELECT r.*, u.user_email, u.user_alias, g.name AS group_name
+    SELECT r.*, u.user_email, u.user_alias, g.name AS group_name, t.team_alias AS team_name
     FROM ranked r LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = r.id LEFT JOIN loom.channel_group g ON g.id = r.id
+    LEFT JOIN "LiteLLM_TeamTable" t ON t.team_id = r.id
     ORDER BY r.spend DESC, r.requests DESC, r.id LIMIT $8::int
     """
+
+
+@dataclass(frozen=True, slots=True)
+class Scope:
+    """Whose requests. user_id covers only requests the user's own balance paid for, person also those of team keys."""
+
+    user_id: str | None = None
+    person: str | None = None
+    team_id: str | None = None
+    made_by: str | None = None
+
+    def as_json(self) -> str:
+        return json.dumps(asdict(self))
 
 
 class Wanted(BaseModel):
@@ -174,6 +206,15 @@ class Wanted(BaseModel):
         return self
 
 
+class _Own(Wanted):
+    """Includes what the user's team keys did, unless own_balance asks for what they paid for themselves."""
+
+    own_balance: bool = False
+
+    def scope(self, user_id: str) -> Scope:
+        return Scope(user_id=user_id) if self.own_balance else Scope(person=user_id)
+
+
 class WantedPage(Wanted):
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=100)
@@ -183,23 +224,43 @@ class WantedParts(Wanted):
     parts: int = Field(default=24, ge=1, le=100)
 
 
-class WantedRanking(Wanted):
+class OwnPage(WantedPage, _Own):
+    pass
+
+
+class OwnParts(WantedParts, _Own):
+    pass
+
+
+class OwnRanking(_Own):
     by: Literal["model", "key", "group"] = "model"
     limit: int = Field(default=20, ge=1, le=200)
 
 
-class AdminRanking(Wanted):
-    by: Literal["model", "key", "group", "user", "channel", "provider"] = "model"
+class TeamRanking(Wanted):
+    by: Literal["model", "key", "group", "user"] = "model"
     limit: int = Field(default=20, ge=1, le=200)
+
+
+class _Anyone(Wanted):
     user_id: str | None = None
+    team_id: str | None = None
+
+    def scope(self) -> Scope:
+        return Scope(person=self.user_id, team_id=self.team_id)
 
 
-class AdminPage(WantedPage):
-    user_id: str | None = None
+class AdminRanking(_Anyone):
+    by: Literal["model", "key", "group", "user", "team", "channel", "provider"] = "model"
+    limit: int = Field(default=20, ge=1, le=200)
 
 
-class AdminParts(WantedParts):
-    user_id: str | None = None
+class AdminPage(WantedPage, _Anyone):
+    pass
+
+
+class AdminParts(WantedParts, _Anyone):
+    pass
 
 
 class Newer(BaseModel):
@@ -211,30 +272,32 @@ class Newer(BaseModel):
     limit: int = Field(default=50, ge=1, le=200)
 
 
-async def listed(wanted: WantedPage, user_id: str | None, *, for_admin: bool) -> Row:
-    conditions: Final = _conditions(wanted, user_id)
+async def listed(wanted: WantedPage, scope: Scope, *, view: View) -> Row:
+    conditions: Final = _conditions(wanted, scope)
     total: Final = (await upstream.query(_COUNT, *conditions))[0]["total"]
     rows: Final = await upstream.query(_PAGE, *conditions, wanted.page_size, (wanted.page - 1) * wanted.page_size)
-    return {"total": total, "items": await _shown(rows, for_admin=for_admin)}
+    return {"total": total, "items": await _shown(rows, view)}
 
 
-async def latest(wanted: Newer, user_id: str | None, *, for_admin: bool) -> Row:
+async def latest(wanted: Newer, scope: Scope, *, view: View) -> Row:
     if wanted.after is None:
         day_ago: Final = datetime.now(UTC) - timedelta(days=1)
-        newest_first: Final = await upstream.query(_LATEST, user_id, day_ago.isoformat(), wanted.limit)
+        newest_first: Final = await upstream.query(_LATEST, scope.as_json(), day_ago.isoformat(), wanted.limit)
         rows = tuple(reversed(newest_first))
         cursor = _cursor(rows[-1]) if rows else _pack(datetime.now(UTC).isoformat(), "")
     else:
         written_at, hashed_id = _unpack(wanted.after)
         earliest: Final = datetime.fromisoformat(written_at) - _LONGEST
-        rows = tuple(await upstream.query(_NEWER, user_id, written_at, hashed_id, earliest.isoformat(), wanted.limit))
+        rows = tuple(
+            await upstream.query(_NEWER, scope.as_json(), written_at, hashed_id, earliest.isoformat(), wanted.limit)
+        )
         cursor = _cursor(rows[-1]) if rows else wanted.after
-    return {"cursor": cursor, "items": await _shown(rows, for_admin=for_admin)}
+    return {"cursor": cursor, "items": await _shown(rows, view)}
 
 
-async def over_time(wanted: WantedParts, user_id: str | None) -> Row:
+async def over_time(wanted: WantedParts, scope: Scope) -> Row:
     width: Final = (wanted.until - wanted.since) / wanted.parts
-    rows: Final = await upstream.query(_BUCKETS, *_conditions(wanted, user_id), str(width.total_seconds()))
+    rows: Final = await upstream.query(_BUCKETS, *_conditions(wanted, scope), str(width.total_seconds()))
     counted: Final = {row["part"]: row for row in rows}
     empty: Final = {"requests": 0, "failed": 0, "moved": 0, "spend": 0.0}
     return {
@@ -249,10 +312,10 @@ async def over_time(wanted: WantedParts, user_id: str | None) -> Row:
     }
 
 
-async def ranking(wanted: WantedRanking | AdminRanking, user_id: str | None) -> Row:
+async def ranking(wanted: OwnRanking | TeamRanking | AdminRanking, scope: Scope) -> Row:
     """Who or what used the most. id is null for requests that have none, such as those outside any group."""
     found: Final = upstream.page_of(
-        await upstream.query(_ranking(wanted.by), *_conditions(wanted, user_id), wanted.limit)
+        await upstream.query(_ranking(wanted.by), *_conditions(wanted, scope), wanted.limit)
     )
     names: Final = await channels.names() if wanted.by == "channel" else {}
     return {"total": found["total"], "items": [_ranked(row, wanted.by, names) for row in found["items"]]}
@@ -263,6 +326,7 @@ def _ranked(row: Row, by: str, channel_names: Mapping[str, str]) -> Row:
         "user": row["user_alias"] or row["user_email"],
         "key": row["key_alias"],
         "group": row["group_name"],
+        "team": row["team_name"],
         "channel": channel_names.get(str(row["id"])),
     }.get(by, row["id"])
     counts: Final = ("requests", "failed", "spend", "prompt_tokens", "completion_tokens")
@@ -272,7 +336,7 @@ def _ranked(row: Row, by: str, channel_names: Mapping[str, str]) -> Row:
 async def by_group(user_id: str | None = None, key: str | None = None) -> Row:
     """How often each group answered, failed or was skipped in the last week, and for which models."""
     since: Final = datetime.now(UTC) - timedelta(days=_DAYS)
-    rows: Final = await upstream.query(_BY_GROUP, user_id, key, since.isoformat())
+    rows: Final = await upstream.query(_BY_GROUP, Scope(person=user_id).as_json(), key, since.isoformat())
     plan: Final = await routing.plan()
     down: Final = await groups_down()
     return {
@@ -320,9 +384,9 @@ def _results(rows: Sequence[Row]) -> Mapping[str, int]:
     return {result: counts[result] for result in ("answered", "failed", "skipped")}
 
 
-def _conditions(wanted: Wanted, user_id: str | None) -> tuple[object, ...]:
+def _conditions(wanted: Wanted, scope: Scope) -> tuple[object, ...]:
     return (
-        user_id,
+        scope.as_json(),
         wanted.since.isoformat(),
         wanted.until.isoformat(),
         wanted.model,
@@ -332,9 +396,11 @@ def _conditions(wanted: Wanted, user_id: str | None) -> tuple[object, ...]:
     )
 
 
-async def _shown(rows: Sequence[Row], *, for_admin: bool) -> list[Row]:
-    if not for_admin:
+async def _shown(rows: Sequence[Row], view: View) -> list[Row]:
+    if view == "user":
         return [_for_user(row) for row in rows]
+    if view == "team":
+        return [{**_for_user(row), **{name: row[name] for name in _WHO}} for row in rows]
     names: Final = await channels.names()
     return [_for_admin(row, names) for row in rows]
 
@@ -362,6 +428,8 @@ def _for_user(row: Row) -> Row:
     kind: Final = failures.known_kind(str(row["error_class"])) if row["error_class"] else None
     return {
         "id": opaque_ids(str(row["request_id"]).encode()).decode(),
+        "team_id": row["team_id"],
+        "team_name": row["team_name"],
         **_common(row),
         "steps": [_step(step) for step in steps],
         "error": kind
@@ -389,9 +457,7 @@ def _for_admin(row: Row, names: Mapping[str, str]) -> Row:
         ],
         "error": row["error_class"]
         and {"kind": row["error_class"], "code": row["error_code"], "message": row["error_message"]},
-        "user_id": row["user_id"],
-        "user_email": row["user_email"],
-        "user_alias": row["user_alias"],
+        **{name: row[name] for name in (*_WHO, "team_id", "team_name")},
     }
 
 

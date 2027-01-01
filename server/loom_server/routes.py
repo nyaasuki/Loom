@@ -23,6 +23,7 @@ from loom_server import (
     requests,
     routing,
     settings,
+    teams,
     upstream,
     usage,
 )
@@ -41,7 +42,7 @@ WITH matching AS (
            u.max_budget - u.spend AS available,
            COALESCE((SELECT jsonb_object_agg(a.group_id, a.allowed) FROM loom.group_access a
                      WHERE a.user_id = u.user_id), '{{}}') AS groups,
-           {balance.FULL} AS "full", p.low_balance_threshold::float8 AS low_balance_threshold
+           {balance.full_of(balance.USERS)} AS "full", p.low_balance_threshold::float8 AS low_balance_threshold
     FROM "LiteLLM_UserTable" u LEFT JOIN loom.user_setting p ON p.user_id = u.user_id
     WHERE ($1::text = '' OR u.user_id ILIKE '%' || $1 || '%' OR u.user_email ILIKE '%' || $1 || '%'
            OR u.user_alias ILIKE '%' || $1 || '%')
@@ -68,7 +69,8 @@ FROM "LiteLLM_UserTable" LEFT JOIN loom.user_setting USING (user_id)
 """
 
 _OWNERLESS_KEYS: Final = """
-SELECT count(*)::int AS keys FROM "LiteLLM_VerificationToken" WHERE user_id IS NULL AND blocked IS NOT TRUE
+SELECT count(*)::int AS keys FROM "LiteLLM_VerificationToken"
+WHERE user_id IS NULL AND team_id IS NULL AND blocked IS NOT TRUE
 """
 
 
@@ -212,23 +214,23 @@ async def my_logs(request: Request, caller: Caller, wanted: Annotated[usage.LogF
 
 
 @router.get("/me/requests")
-async def my_requests(caller: Caller, wanted: Annotated[requests.WantedPage, Query()]) -> Row:
-    return await requests.listed(wanted, str(caller["user_id"]), for_admin=False)
+async def my_requests(caller: Caller, wanted: Annotated[requests.OwnPage, Query()]) -> Row:
+    return await requests.listed(wanted, wanted.scope(str(caller["user_id"])), view="user")
 
 
 @router.get("/me/requests/latest")
 async def my_latest_requests(caller: Caller, wanted: Annotated[requests.Newer, Query()]) -> Row:
-    return await requests.latest(wanted, str(caller["user_id"]), for_admin=False)
+    return await requests.latest(wanted, requests.Scope(person=str(caller["user_id"])), view="user")
 
 
 @router.get("/me/requests/over-time")
-async def my_requests_over_time(caller: Caller, wanted: Annotated[requests.WantedParts, Query()]) -> Row:
-    return await requests.over_time(wanted, str(caller["user_id"]))
+async def my_requests_over_time(caller: Caller, wanted: Annotated[requests.OwnParts, Query()]) -> Row:
+    return await requests.over_time(wanted, wanted.scope(str(caller["user_id"])))
 
 
 @router.get("/me/requests/ranking")
-async def my_ranking(caller: Caller, wanted: Annotated[requests.WantedRanking, Query()]) -> Row:
-    return await requests.ranking(wanted, str(caller["user_id"]))
+async def my_ranking(caller: Caller, wanted: Annotated[requests.OwnRanking, Query()]) -> Row:
+    return await requests.ranking(wanted, wanted.scope(str(caller["user_id"])))
 
 
 @router.get("/me/announcements")
@@ -263,6 +265,92 @@ async def my_activity(request: Request, caller: Caller, wanted: Annotated[usage.
 async def change_my_key(request: Request, caller: Caller, token: str, change: keys.KeyChange) -> Row:
     await keys.change_own_key(request, str(caller["user_id"]), token, change)
     return {"token": token}
+
+
+@router.get("/me/teams")
+async def my_teams(caller: Caller) -> Row:
+    return await teams.mine(str(caller["user_id"]))
+
+
+async def _seat(caller: Caller, team_id: str) -> teams.Seat:
+    return await teams.seat(caller, team_id)
+
+
+async def _seat_to_change(request: Request, caller: Caller, team_id: str) -> teams.Seat:
+    return await teams.seat_to_change(request, caller, team_id)
+
+
+Seat = Annotated[teams.Seat, Depends(_seat)]
+SeatToChange = Annotated[teams.Seat, Depends(_seat_to_change)]
+
+
+@router.get("/teams/{team_id}")
+async def team(seat: Seat) -> Row:
+    return await teams.shown(seat)
+
+
+@router.post("/teams/{team_id}/members")
+async def add_team_member(seat: SeatToChange, member: teams.NewMember) -> Row:
+    return await teams.add_member(seat, member)
+
+
+@router.put("/teams/{team_id}/members/{user_id}")
+async def set_team_role(seat: SeatToChange, user_id: str, wanted: teams.RoleChange) -> Row:
+    await teams.set_role(seat, user_id, wanted)
+    return {"user_id": user_id}
+
+
+@router.delete("/teams/{team_id}/members/{user_id}")
+async def remove_team_member(request: Request, seat: SeatToChange, user_id: str) -> Row:
+    await teams.remove_member(request.app, seat, user_id)
+    return {"user_id": user_id}
+
+
+@router.get("/teams/{team_id}/keys")
+async def team_keys(seat: Seat) -> Row:
+    return await teams.team_keys(seat)
+
+
+@router.post("/teams/{team_id}/keys")
+async def create_team_key(request: Request, seat: SeatToChange, form: teams.NewKey) -> Row:
+    return await teams.create_key(request, seat, form)
+
+
+@router.patch("/teams/{team_id}/keys/{token}")
+async def change_team_key(request: Request, seat: SeatToChange, token: str, change: keys.KeyChange) -> Row:
+    await teams.change_key(request, seat, token, change)
+    return {"token": token}
+
+
+@router.delete("/teams/{team_id}/keys/{token}")
+async def delete_team_key(request: Request, seat: SeatToChange, token: str) -> Row:
+    await teams.delete_key(request.app, seat, token)
+    return {"token": token}
+
+
+@router.get("/teams/{team_id}/ledger")
+async def team_ledger(seat: Seat, page: Page = 1, page_size: PageSize = 20) -> Row:
+    return _without_operator(await balance.team_ledger(seat.team_id, page, page_size))
+
+
+@router.get("/teams/{team_id}/requests")
+async def team_requests(seat: Seat, wanted: Annotated[requests.WantedPage, Query()]) -> Row:
+    return await requests.listed(wanted, seat.scope(), view="team")
+
+
+@router.get("/teams/{team_id}/requests/latest")
+async def latest_team_requests(seat: Seat, wanted: Annotated[requests.Newer, Query()]) -> Row:
+    return await requests.latest(wanted, seat.scope(), view="team")
+
+
+@router.get("/teams/{team_id}/requests/over-time")
+async def team_requests_over_time(seat: Seat, wanted: Annotated[requests.WantedParts, Query()]) -> Row:
+    return await requests.over_time(wanted, seat.scope())
+
+
+@router.get("/teams/{team_id}/requests/ranking")
+async def team_ranking(seat: Seat, wanted: Annotated[requests.TeamRanking, Query()]) -> Row:
+    return await requests.ranking(wanted, seat.scope())
 
 
 @router.get("/registration")
@@ -335,22 +423,22 @@ async def overview(request: Request, _: Admin) -> Row:
 
 @router.get("/admin/requests")
 async def all_requests(_: Admin, wanted: Annotated[requests.AdminPage, Query()]) -> Row:
-    return await requests.listed(wanted, wanted.user_id, for_admin=True)
+    return await requests.listed(wanted, wanted.scope(), view="admin")
 
 
 @router.get("/admin/requests/latest")
 async def all_latest_requests(_: Admin, wanted: Annotated[requests.Newer, Query()]) -> Row:
-    return await requests.latest(wanted, None, for_admin=True)
+    return await requests.latest(wanted, requests.Scope(), view="admin")
 
 
 @router.get("/admin/requests/over-time")
 async def all_requests_over_time(_: Admin, wanted: Annotated[requests.AdminParts, Query()]) -> Row:
-    return await requests.over_time(wanted, wanted.user_id)
+    return await requests.over_time(wanted, wanted.scope())
 
 
 @router.get("/admin/requests/ranking")
 async def ranking(_: Admin, wanted: Annotated[requests.AdminRanking, Query()]) -> Row:
-    return await requests.ranking(wanted, wanted.user_id)
+    return await requests.ranking(wanted, wanted.scope())
 
 
 @router.get("/admin/announcements")
@@ -435,6 +523,38 @@ async def ledger(
 ) -> Row:
     wanted: Final = balance.LedgerFilter(user_id=user_id or None, kind=kind, since=since, until=until)
     return await balance.ledger(wanted, page, page_size)
+
+
+@router.get("/admin/teams")
+async def all_teams(_: Admin, search: str = "", page: Page = 1, page_size: PageSize = 20) -> Row:
+    return await teams.listed(search, page, page_size)
+
+
+@router.post("/admin/teams")
+async def create_team(request: Request, _: Admin, form: teams.NewTeam) -> Row:
+    return {"id": await teams.create(request.app, form)}
+
+
+@router.patch("/admin/teams/{team_id}")
+async def change_team(request: Request, _: Admin, team_id: str, change: teams.TeamChange) -> Row:
+    await teams.update(request.app, team_id, change)
+    return {"id": team_id}
+
+
+@router.delete("/admin/teams/{team_id}")
+async def delete_team(request: Request, _: Admin, team_id: str) -> Row:
+    await teams.delete(request.app, team_id)
+    return {"id": team_id}
+
+
+@router.post("/admin/teams/{team_id}/balance")
+async def change_team_balance(
+    operator: Admin,
+    team_id: str,
+    change: balance.Change,
+    idempotency_key: Annotated[str, Header(min_length=8, max_length=200)],
+) -> Row:
+    return await teams.change_balance(team_id, change, operator, idempotency_key)
 
 
 @router.get("/admin/codes/batches")

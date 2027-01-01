@@ -36,14 +36,18 @@ async def change_own_key(request: Request, user_id: str, token: str, change: Key
         raise HTTPException(403, "Sign in to the console to change a key")
     if not await upstream.query(_OWN_KEY, token, user_id):
         raise HTTPException(404, "You have no such key")
-    granted: Final = (await balance.read_balance(user_id)).granted
+    await apply(request, token, change, user_id, (await balance.read_balance(user_id)).granted)
+
+
+async def apply(request: Request, token: str, change: KeyChange, user_id: str, granted: float | None) -> None:
+    """user_id decides which groups are open, and granted is what the key's owner has been given in all."""
     if change.max_budget is not None and granted is not None and change.max_budget > granted:
         raise HTTPException(400, f"max_budget ({change.max_budget}) cannot exceed the caller's own max_budget")
     fields: Final = change.model_dump(mode="json", exclude_unset=True, exclude={"groups"})
     if "groups" in change.model_fields_set:
         metadata: Final = await _stored_metadata(token)
         if change.groups is not None:
-            await _check_open(user_id, change.groups, metadata)
+            await check_open(user_id, change.groups, metadata)
         fields["metadata"] = _with_groups(metadata, change.groups)
     await upstream.update_key(request.app, token, fields)
 
@@ -61,7 +65,7 @@ async def set_groups(request: Request, token: str, wanted: Choice | None) -> Non
     await upstream.update_key(request.app, token, {"metadata": _with_groups(await _stored_metadata(token), wanted)})
 
 
-async def _check_open(user_id: str, wanted: Choice, metadata: Row) -> None:
+async def check_open(user_id: str, wanted: Choice, metadata: Row) -> None:
     """Groups the key already has may stay. The router refuses them while the user may not use them."""
     stored: Final = metadata.get(upstream.KEY_GROUPS)
     kept: Final = stored.get("groups") if isinstance(stored, Mapping) else None
