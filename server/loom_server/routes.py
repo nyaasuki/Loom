@@ -14,6 +14,7 @@ from loom_server import (
     mail,
     notices,
     passwords,
+    payments,
     pricing,
     redeem,
     registration,
@@ -173,6 +174,21 @@ async def redeem_code(caller: Caller, body: Code) -> Row:
     return {"amount": entry["amount"], "balance_after": entry["balance_after"]}
 
 
+@router.get("/me/payments")
+async def my_payments(caller: Caller, page: Page = 1, page_size: PageSize = 20) -> Row:
+    return await payments.listed(str(caller["user_id"]), None, page, page_size)
+
+
+@router.post("/me/payments")
+async def start_payment(caller: Caller, wanted: payments.TopUp) -> Row:
+    return await payments.start(caller, wanted)
+
+
+@router.post("/me/payments/{payment}/refresh")
+async def refresh_my_payment(caller: Caller, payment: str) -> Row:
+    return await payments.refresh(payment, str(caller["user_id"]))
+
+
 @router.get("/me/models")
 async def my_models(request: Request, caller: Caller) -> Row:
     """What each group charges for a model. LiteLLM's own list shows what it costs the operator."""
@@ -235,6 +251,7 @@ async def features() -> Row:
         "registration": (await settings.read_settings()).registration,
         "email_code": await registration.must_verify_email(),
         "password_reset": await mail.ready(),
+        "payments": await payments.offered(),
     }
 
 
@@ -254,6 +271,12 @@ async def forgot_password(request: Request, asked: passwords.Forgotten) -> Row:
 async def reset_password(wanted: passwords.NewPassword) -> Row:
     await passwords.reset(wanted)
     return {"changed": True}
+
+
+@router.post("/payments/stripe", include_in_schema=False)
+async def stripe_webhook(request: Request, stripe_signature: Annotated[str, Header()] = "") -> Row:
+    await payments.receive(await request.body(), stripe_signature)
+    return {"received": True}
 
 
 @router.post("/register")
@@ -398,6 +421,44 @@ async def remove_mail_server(_: Admin) -> Row:
 async def test_mail_server(_: Admin, wanted: mail.MailTest) -> Row:
     await mail.send(wanted.to, "测试邮件", "收到这封邮件，说明发信邮箱已经设置好了。\n")
     return {"sent": True}
+
+
+@router.get("/admin/stripe")
+async def stripe_account(_: Admin) -> Row:
+    return await payments.shown()
+
+
+@router.put("/admin/stripe")
+async def set_stripe_account(_: Admin, form: payments.AccountForm) -> Row:
+    await payments.save(form)
+    return await payments.shown()
+
+
+@router.delete("/admin/stripe")
+async def remove_stripe_account(_: Admin) -> Row:
+    await payments.forget()
+    return await payments.shown()
+
+
+@router.post("/admin/stripe/test")
+async def test_stripe_account(_: Admin) -> Row:
+    return await payments.check_key()
+
+
+@router.get("/admin/payments")
+async def all_payments(
+    _: Admin,
+    user_id: str | None = None,
+    status: payments.Status | None = None,
+    page: Page = 1,
+    page_size: PageSize = 20,
+) -> Row:
+    return await payments.listed(user_id, status, page, page_size)
+
+
+@router.post("/admin/payments/{payment}/refresh")
+async def refresh_payment(_: Admin, payment: str) -> Row:
+    return await payments.refresh(payment)
 
 
 @router.post("/admin/webhook/test")

@@ -17,7 +17,7 @@ from loom_server import upstream
 from loom_server.upstream import Row
 
 Kind = Literal["topup", "deduct", "clear", "limit", "unlimit"]
-EntryKind = Literal[Kind, "redeem"]
+EntryKind = Literal[Kind, "redeem", "payment"]
 Amount = Annotated[Decimal, Field(ge=0, le=1_000_000, decimal_places=8)]
 
 ENTRY: Final = (
@@ -28,7 +28,7 @@ ENTRY: Final = (
 # For a query over "LiteLLM_UserTable" u.
 FULL: Final = """
 (SELECT CASE WHEN u.max_budget IS NOT NULL THEN e.balance_after::float8 END FROM loom.balance_entry e
- WHERE e.user_id = u.user_id AND e.kind IN ('topup', 'redeem') ORDER BY e.id DESC LIMIT 1)
+ WHERE e.user_id = u.user_id AND e.kind IN ('topup', 'redeem', 'payment') ORDER BY e.id DESC LIMIT 1)
 """
 
 # $1 user, $2 signed amount, $3 kind, $4 note, $5 operator, $6 idempotency key

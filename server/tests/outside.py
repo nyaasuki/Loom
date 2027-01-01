@@ -49,7 +49,9 @@ def mail_server() -> Iterator[tuple[int, list[EmailMessage]]]:
 
 
 @contextmanager
-def web_server(answer: Callable[[str, str, bytes], object] = lambda *_: {}) -> Iterator[tuple[str, list[dict]]]:
+def web_server(
+    answer: Callable[[str, str, bytes], object] = lambda *_: {}, port: int = 0
+) -> Iterator[tuple[str, list[dict]]]:
     received: list[dict] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -67,5 +69,5 @@ def web_server(answer: Callable[[str, str, bytes], object] = lambda *_: {}) -> I
 
         def log_message(self, *_: object) -> None: ...
 
-    with _running(ThreadingHTTPServer(("0.0.0.0", 0), Handler)) as port:  # noqa: S104
-        yield f"http://{HOST}:{port}", received
+    with _running(ThreadingHTTPServer(("0.0.0.0", port), Handler)) as chosen:  # noqa: S104
+        yield f"http://{HOST}:{chosen}", received
