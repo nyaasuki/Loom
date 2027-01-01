@@ -9,7 +9,7 @@ from typing import Final
 
 from fastapi import FastAPI
 
-from loom_server import accounts, checks, notices, payments, pricing, settings, upstream
+from loom_server import accounts, checks, notices, operations, payments, pricing, settings, upstream
 
 _log: Final = logging.getLogger("loom")
 _POLL_SECONDS: Final = int(os.getenv("LOOM_JOB_SECONDS", "60"))
@@ -41,7 +41,7 @@ async def _loop(app: FastAPI) -> None:
         await _try("model tests", lambda: _check_models(app))
         await _try("balance notices", notices.announce)
         await _try("payments", payments.settle_open)
-        await _try("session clean-up", _clean_up)
+        await _try("clean-up", _clean_up)
         await asyncio.sleep(_POLL_SECONDS)
 
 
@@ -82,5 +82,6 @@ async def _check_models(app: FastAPI) -> None:
 
 
 async def _clean_up() -> None:
-    if await _due("session-clean-up", timedelta(hours=1)):
+    if await _due("clean-up", timedelta(hours=1)):
         await accounts.forget_ended_sessions()
+        await operations.forget_old()

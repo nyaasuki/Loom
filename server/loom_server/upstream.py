@@ -69,6 +69,12 @@ def decrypted(stored: str) -> str:
     return secret
 
 
+def page_of(rows: Sequence[Row]) -> Row:
+    """For queries that count all matches in a column named total."""
+    items: Final = [{name: value for name, value in row.items() if name != "total"} for row in rows]
+    return {"total": rows[0]["total"] if rows else 0, "items": items}
+
+
 async def live_spend(user_id: str, recorded: float, granted: float | None) -> float:
     """Spend as the budget check sees it, which runs ahead of the batched writes to the user row."""
     from litellm.proxy.proxy_server import get_current_spend
@@ -492,17 +498,28 @@ def called_by_loom() -> bool:
 
 async def may_see_sources(scope: Scope) -> bool:
     """Requests LiteLLM turns away count as allowed, so that it answers them in its own way."""
+    try:
+        return _is_admin(await _authenticated(scope))
+    except Exception:
+        return True
 
+
+async def administrator(scope: Scope) -> str | None:
+    """Who sent this request, if that is an administrator."""
+    try:
+        auth: Final = await _authenticated(scope)
+    except Exception:
+        return None
+    return (auth.user_id or "admin") if auth.user_role == LitellmUserRoles.PROXY_ADMIN else None
+
+
+async def _authenticated(scope: Scope) -> UserAPIKeyAuth:
     async def no_body() -> Message:
         return {"type": "http.request", "body": b"", "more_body": False}
 
     request: Final = Request(scope, no_body)
     credential: Final = request.headers.get("x-litellm-api-key") or request.headers.get("authorization") or ""
-    try:
-        auth: Final = await user_api_key_auth(request, api_key=credential)
-    except Exception:
-        return True
-    return _is_admin(auth)
+    return await user_api_key_auth(request, api_key=credential)
 
 
 async def update_key(app: FastAPI, token: str, change: Row) -> None:

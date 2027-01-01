@@ -343,11 +343,7 @@ def is_signed(body: bytes, header: str, secret: str, now: float) -> bool:
 
 
 async def listed(user_id: str | None, status: Status | None, page: int, page_size: int) -> Row:
-    rows: Final = await upstream.query(_LIST, user_id, status, page_size, (page - 1) * page_size)
-    return {
-        "total": rows[0]["total"] if rows else 0,
-        "items": [{name: value for name, value in row.items() if name != "total"} for row in rows],
-    }
+    return upstream.page_of(await upstream.query(_LIST, user_id, status, page_size, (page - 1) * page_size))
 
 
 async def check_key() -> Row:

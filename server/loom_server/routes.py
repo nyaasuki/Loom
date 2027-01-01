@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from loom_server import (
     accounts,
+    announcements,
     balance,
     channels,
     checks,
@@ -13,6 +14,7 @@ from loom_server import (
     keys,
     mail,
     notices,
+    operations,
     passwords,
     payments,
     pricing,
@@ -81,6 +83,7 @@ class SettingsChange(BaseModel):
     notify_emails: tuple[settings.Email, ...] | None = Field(default=None, max_length=20)
     webhook_url: settings.Url | None = None
     webhook_format: settings.WebhookFormat | None = None
+    guide: str | None = Field(default=None, max_length=50_000)
     model_check_hours: int | None = Field(default=None, ge=0, le=720)
 
 
@@ -223,6 +226,29 @@ async def my_requests_over_time(caller: Caller, wanted: Annotated[requests.Wante
     return await requests.over_time(wanted, str(caller["user_id"]))
 
 
+@router.get("/me/requests/ranking")
+async def my_ranking(caller: Caller, wanted: Annotated[requests.WantedRanking, Query()]) -> Row:
+    return await requests.ranking(wanted, str(caller["user_id"]))
+
+
+@router.get("/me/announcements")
+async def my_announcements(caller: Caller) -> Row:
+    return await announcements.current(str(caller["user_id"]))
+
+
+@router.post("/me/announcements/seen")
+async def see_announcements(caller: Caller) -> Row:
+    await announcements.mark_seen(str(caller["user_id"]))
+    return {"seen": True}
+
+
+@router.get("/me/guide")
+async def guide(_: Caller) -> Row:
+    """base_url is null until an administrator enters the site's address. The page then uses its own."""
+    current: Final = await settings.read_settings()
+    return {"base_url": current.site_url.rstrip("/") or None, "text": current.guide}
+
+
 @router.get("/me/requests/by-group")
 async def my_requests_by_group(caller: Caller, key: str | None = None) -> Row:
     return await requests.by_group(str(caller["user_id"]), key)
@@ -320,6 +346,44 @@ async def all_latest_requests(_: Admin, wanted: Annotated[requests.Newer, Query(
 @router.get("/admin/requests/over-time")
 async def all_requests_over_time(_: Admin, wanted: Annotated[requests.AdminParts, Query()]) -> Row:
     return await requests.over_time(wanted, wanted.user_id)
+
+
+@router.get("/admin/requests/ranking")
+async def ranking(_: Admin, wanted: Annotated[requests.AdminRanking, Query()]) -> Row:
+    return await requests.ranking(wanted, wanted.user_id)
+
+
+@router.get("/admin/announcements")
+async def all_announcements(_: Admin, page: Page = 1, page_size: PageSize = 20) -> Row:
+    return await announcements.listed(page, page_size)
+
+
+@router.post("/admin/announcements")
+async def announce(operator: Admin, wanted: announcements.Announcement) -> Row:
+    return await announcements.add(wanted, operator)
+
+
+@router.put("/admin/announcements/{announcement_id}")
+async def change_announcement(_: Admin, announcement_id: int, wanted: announcements.Announcement) -> Row:
+    return await announcements.change(announcement_id, wanted)
+
+
+@router.delete("/admin/announcements/{announcement_id}")
+async def delete_announcement(_: Admin, announcement_id: int) -> Row:
+    return await announcements.delete(announcement_id)
+
+
+@router.get("/admin/operations")
+async def all_operations(
+    _: Admin,
+    operator_id: str | None = None,
+    target: str | None = None,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
+    page: Page = 1,
+    page_size: PageSize = 50,
+) -> Row:
+    return await operations.listed(operator_id, target, since, until, page, page_size)
 
 
 @router.get("/admin/requests/by-group")

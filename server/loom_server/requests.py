@@ -128,6 +128,32 @@ GROUP BY l."user", u.user_email, u.user_alias, u.max_budget, u.spend
 ORDER BY spend DESC, requests DESC, user_id LIMIT $2::int
 """
 
+_RANKED: Final[Mapping[str, str]] = {
+    "model": "l.model_group",
+    "key": "l.api_key",
+    "user": 'l."user"',
+    "provider": "l.custom_llm_provider",
+    "group": f"l.metadata #>> '{{{LOG_NOTES},{CHARGED},group}}'",
+    "channel": f"(SELECT s->>'channel' FROM jsonb_array_elements({_STEPS}) s WHERE s->>'result' = 'answered' LIMIT 1)",
+}
+
+
+def _ranking(by: str) -> str:
+    # $1 to $7 as above, $8 how many
+    return f"""
+    WITH ranked AS (
+        SELECT NULLIF({_RANKED[by]}, '') AS id, count(*)::int AS requests,
+               count(*) FILTER (WHERE {_FAILED})::int AS failed, COALESCE(sum(l.spend), 0)::float8 AS spend,
+               COALESCE(sum(l.prompt_tokens), 0)::int8 AS prompt_tokens,
+               COALESCE(sum(l.completion_tokens), 0)::int8 AS completion_tokens,
+               max(l.metadata->>'user_api_key_alias') AS key_alias, count(*) OVER ()::int AS total
+        FROM "LiteLLM_SpendLogs" l WHERE {_MATCHING} GROUP BY 1
+    )
+    SELECT r.*, u.user_email, u.user_alias, g.name AS group_name
+    FROM ranked r LEFT JOIN "LiteLLM_UserTable" u ON u.user_id = r.id LEFT JOIN loom.channel_group g ON g.id = r.id
+    ORDER BY r.spend DESC, r.requests DESC, r.id LIMIT $8::int
+    """
+
 
 class Wanted(BaseModel):
     """key is the stored token that LiteLLM's key list calls token."""
@@ -155,6 +181,17 @@ class WantedPage(Wanted):
 
 class WantedParts(Wanted):
     parts: int = Field(default=24, ge=1, le=100)
+
+
+class WantedRanking(Wanted):
+    by: Literal["model", "key", "group"] = "model"
+    limit: int = Field(default=20, ge=1, le=200)
+
+
+class AdminRanking(Wanted):
+    by: Literal["model", "key", "group", "user", "channel", "provider"] = "model"
+    limit: int = Field(default=20, ge=1, le=200)
+    user_id: str | None = None
 
 
 class AdminPage(WantedPage):
@@ -210,6 +247,26 @@ async def over_time(wanted: WantedParts, user_id: str | None) -> Row:
             for part in range(wanted.parts)
         ]
     }
+
+
+async def ranking(wanted: WantedRanking | AdminRanking, user_id: str | None) -> Row:
+    """Who or what used the most. id is null for requests that have none, such as those outside any group."""
+    found: Final = upstream.page_of(
+        await upstream.query(_ranking(wanted.by), *_conditions(wanted, user_id), wanted.limit)
+    )
+    names: Final = await channels.names() if wanted.by == "channel" else {}
+    return {"total": found["total"], "items": [_ranked(row, wanted.by, names) for row in found["items"]]}
+
+
+def _ranked(row: Row, by: str, channel_names: Mapping[str, str]) -> Row:
+    name: Final = {
+        "user": row["user_alias"] or row["user_email"],
+        "key": row["key_alias"],
+        "group": row["group_name"],
+        "channel": channel_names.get(str(row["id"])),
+    }.get(by, row["id"])
+    counts: Final = ("requests", "failed", "spend", "prompt_tokens", "completion_tokens")
+    return {"id": row["id"], "name": name, **{count: row[count] for count in counts}}
 
 
 async def by_group(user_id: str | None = None, key: str | None = None) -> Row:

@@ -24,6 +24,8 @@ class LoomSettings(BaseModel):
     notify_emails: tuple[Email, ...] = Field(default=(), max_length=20)
     webhook_url: Url = ""
     webhook_format: WebhookFormat = "json"
+    # Markdown shown on the page that explains how to connect, after the parts every gateway has.
+    guide: str = Field(default="", max_length=50_000)
     # Zero turns scheduled tests of all models off.
     model_check_hours: int = Field(default=0, ge=0, le=720)
 

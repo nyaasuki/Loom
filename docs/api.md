@@ -65,3 +65,66 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 | `POST /admin/models/{id}/check` | 测一个模型，返回 `{ok, ms, error}`。“测试全部”由网页端逐个调用，建议同时不超过 5 个 |
 | `GET /admin/models/health` | 可选 `days`（默认 7，最多 30）。`every_hours` 是定时间隔，0 为关闭。`items` 每项 `{model_id, checks, passed, points}`，`points` 是最近 48 次的 `{at, ok, ms, error}`，旧的在前。没有测过的模型不在里面 |
 | `PUT /admin/settings` | 新增 `model_check_hours`，0 到 720 |
+
+## 登录前的开关
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /features` | 不用登录。`registration`：`closed`、`code` 或 `open`。`email_code`：注册是否要先收邮箱验证码。`password_reset`：是否显示“忘记密码”。`payments`：在线充值的条件，没启用时为空 |
+| `POST /register/email-code` | `{email}`，发送 6 位验证码，10 分钟有效。一分钟内重复请求返回 429 |
+| `POST /register` | `email_code` 为真时必须带 `email_code` 字段。验证码错或过期返回 403，输错 5 次要重新发 |
+| `POST /password/forgot` | `{email}`，不管账号是否存在都返回 `{sent: true}`。一分钟内只发一封 |
+| `POST /password/reset` | `{token, password}`。链接是 `/loom/reset-password#<token>`，30 分钟有效，只能用一次，失效时返回 410。成功后其他设备全部退出，要重新登录 |
+
+邮箱相关的开关要同时满足两个条件才生效：填了发信邮箱，填了站点网址 `site_url`。
+
+## 在线充值
+
+| 接口 | 说明 |
+| --- | --- |
+| `features.payments` | `{currency, rate, minimum, maximum, presets}`。金额是到账的美元，`rate` 是每 1 美元余额收多少 `currency`，例如 `cny` 和 7.2 |
+| `POST /me/payments` | `{amount}`，美元，最多两位小数。返回 `{id, url}`，跳转到 `url` 付款。不限额度的账户返回 409 |
+| 付款后返回的页面 | `/loom/ledger?payment=<id>`，取消时再加 `&cancelled=1` |
+| `POST /me/payments/{id}/refresh` | 向 Stripe 查询并入账，返回这笔充值。回到页面时调用，`status` 是 `open` 或 `processing` 时每隔几秒再问一次 |
+| `GET /me/payments`、`GET /admin/payments` | 分页。每项 `{id, user_id, user_email, user_alias, credit, charged, currency, status, created_at, credited_at}`。`credit` 是美元，`charged` 是该货币的最小单位（日元没有小数）。管理员可加 `user_id` `status`。状态有 `open`、`processing`（付了但还没到账）、`paid`、`failed`、`expired` |
+| `POST /admin/payments/{id}/refresh` | 管理员代为查询 |
+| `GET` `PUT` `DELETE /admin/stripe` | 提交 `{secret_key, webhook_secret, currency, rate, minimum, maximum, presets}`，两个密钥传空值表示不改，`webhook_secret` 传空字符串表示删除。返回 `configured` `enabled` `key_hint` `has_webhook_secret` `webhook_url` 和收费条件。没填站点网址时 `enabled` 为假 |
+| `POST /admin/stripe/test` | 检查密钥能不能用，失败时返回 502 和原因 |
+
+入账在余额流水里的类型是 `payment`。可选货币：`usd` `eur` `gbp` `cny` `hkd` `jpy` `sgd` `aud` `cad`。
+
+## 邮箱与通知
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET` `PUT` `DELETE /admin/mail` | 提交 `{host, port, security, username, password, sender, sender_name}`，`security` 是 `tls`、`starttls` 或 `none`。密码传空值表示不改，但换了服务器或账号时必须重新填。返回时只有 `has_password`，`failed_at` 和 `failure` 是最近一次发送失败 |
+| `POST /admin/mail/test` | `{to}`，发一封测试邮件，失败时返回 502 和原因 |
+| `GET /admin/settings` | 全部设置的当前值 |
+| `PUT /admin/settings` | 新增 `site_url`、`verify_email`（注册要验证邮箱）、`notify_users`（给用户发余额提醒）、`notify_emails`（同时通知的管理员邮箱）、`webhook_url`、`webhook_format`（`json` `feishu` `dingtalk` `wecom` `slack`）、`guide` |
+| `POST /admin/webhook/test` | 发一条测试消息 |
+| `PATCH /me` 的 `balance_mail` | 本人是否接收余额提醒邮件，`GET /me` 里有当前值 |
+
+余额第一次低于提醒线时通知一次，用完时再通知一次，充值到提醒线以上后重新计算。
+
+## 用量排行
+
+`GET /me/requests/ranking`、`GET /admin/requests/ranking`
+
+参数同请求列表的筛选，加 `by` 和 `limit`（默认 20，最多 200）。`by` 可以是 `model`、`key`、`group`，管理员另有 `user`、`channel`、`provider`。返回 `total`（一共有几个）和 `items`，按花费从高到低，每项 `{id, name, requests, failed, spend, prompt_tokens, completion_tokens}`。`id` 为空表示没有归属，例如没走分组的请求。`name` 为空表示已经删除或没有名字。
+
+## 公告和接入说明
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /me/announcements` | 正在展示的公告，置顶的在前，每项 `{id, title, body, level, pinned, starts_at, ends_at, created_at, updated_at, seen}`。`body` 是 Markdown，`level` 是 `info` 或 `warning` |
+| `POST /me/announcements/seen` | 全部标为已读。公告改过以后重新变成未读 |
+| `GET` `POST /admin/announcements`，`PUT` `DELETE /admin/announcements/{id}` | 提交 `{title, body, level, pinned, starts_at, ends_at}`，不写开始时间表示立即展示 |
+| `GET /me/guide` | `{base_url, text}`。`base_url` 为空时用当前网址。`text` 是管理员在设置 `guide` 里补充的 Markdown |
+
+`body` 和 `text` 里的 HTML 不可信，显示时必须去掉。
+
+## 管理员操作记录
+
+`GET /admin/operations`，可选 `operator_id` `target` `since` `until`，分页。每项 `{id, operator_id, operator_email, operator_alias, action, target, target_email, fields, details, address, created_at}`。
+
+`action` 是请求方法和路径，例如 `POST /user/update`，中文名称由网页端对应。`fields` 是改了哪些字段，`details` 只包含确定不是密钥或密码的字段的值。只记录成功的改动，保留 180 天。
