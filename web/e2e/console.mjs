@@ -414,6 +414,57 @@ async function registerWithCodes(admin) {
   await admin.getByText("没有符合条件的用户。").waitFor();
 }
 
+/** A second administrator, who starts without a limit and uses the personal pages like any user. */
+async function administratorsOwnUse(admin) {
+  const bossEmail = `boss-${Date.now()}@example.com`;
+  const bossKey = `loom-browser-boss-${Date.now()}`;
+  await visit(admin, "admin-users", "/admin/users");
+  await admin.getByRole("button", { name: "新建用户" }).click();
+  const create = admin.getByRole("dialog");
+  await create.getByLabel("邮箱").fill(bossEmail);
+  await create.getByLabel("角色").selectOption("proxy_admin");
+  assert.equal(await create.getByLabel("初始余额（美元）").count(), 0, "administrators have no balance to fill in");
+  const firstPassword = await create.getByLabel("初始密码").inputValue();
+  await create.locator("button[type=submit]").click();
+  await admin.getByRole("button", { name: "完成" }).click();
+  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(bossEmail);
+  await admin.getByRole("row", { name: bossEmail }).getByText("不限额度").waitFor();
+
+  const boss = await openPage();
+  await signIn(boss, bossEmail, firstPassword);
+  await boss.waitForURL("**/loom/password");
+  await boss.getByLabel("当前密码").fill(firstPassword);
+  await boss.getByLabel("新密码", { exact: true }).fill(ownPassword);
+  await boss.getByLabel("再次输入新密码").fill(ownPassword);
+  await boss.getByRole("button", { name: "修改密码" }).click();
+  await boss.waitForURL("**/loom/login");
+  await signIn(boss, bossEmail, ownPassword);
+  await boss.waitForURL("**/loom/admin");
+  await boss.getByRole("link", { name: "我的使用" }).click();
+  await boss.getByText("不限额度").first().waitFor();
+
+  await visit(boss, "boss-keys", "/keys");
+  await boss.getByRole("button", { name: "创建密钥" }).first().click();
+  await boss.getByLabel("名称").fill(bossKey);
+  await boss.getByRole("dialog").locator("button[type=submit]").click();
+  await boss.getByText("密钥已创建").waitFor();
+  const key = await boss.getByRole("dialog").locator("code").first().innerText();
+  await boss.getByRole("button", { name: "我已保存" }).click();
+  await boss.getByRole("row", { name: bossKey }).waitFor();
+  assert.equal((await chat(key)).status, 200, "an administrator's key works without a top-up");
+  await edit(boss, bossKey, (dialog) => dialog.getByLabel("花费上限（美元）").fill("3"));
+  await boss.getByRole("row", { name: bossKey }).getByText("$3.00").waitFor();
+
+  await visit(boss, "boss-chat", "/chat");
+  await boss.getByLabel("模型", { exact: true }).selectOption(model);
+  await ask(boss, "你好");
+  await boss.getByText(/输出 \d+ tokens/).waitFor();
+
+  await admin.getByRole("row", { name: bossEmail }).getByRole("button", { name: "删除" }).click();
+  await admin.getByRole("dialog").getByRole("button", { name: "删除用户" }).click();
+  await admin.getByText("没有符合条件的用户。").waitFor();
+}
+
 try {
   const admin = await openPage();
   expectedFailure = true;
@@ -583,6 +634,7 @@ try {
   }
 
   await registerWithCodes(admin);
+  await administratorsOwnUse(admin);
 
   await visit(admin, "admin-users-after", "/admin/users");
   await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);

@@ -5,6 +5,7 @@ import { money, when } from "@/lib/format";
 import { Badge, Button, Field, Select, TextField } from "@/ui/basics";
 import { CopyField, Dialog, FormDialog } from "@/ui/dialog";
 import type { Column } from "@/ui/table";
+import { currentSession } from "@/lib/session.ts";
 import { GroupChoiceField, isEmptyChoice } from "./group-parts";
 import { KeyRoute } from "./route-parts";
 import {
@@ -32,6 +33,7 @@ export function CreateKey({ forUser, onClose }: { forUser?: { initial: string };
   const [access, setAccess] = useState<ModelAccess>({ kind: "all", models: [] });
   const [groups, setGroups] = useState<GroupChoice | null>(null);
   const [created, setCreated] = useState<string | null>(null);
+  const session = currentSession();
 
   if (created) {
     return (
@@ -61,7 +63,8 @@ export function CreateKey({ forUser, onClose }: { forUser?: { initial: string };
           groups,
           ...(cap ? { max_budget: Number(cap) } : {}),
           ...(lifetime ? { duration: lifetime } : {}),
-          ...(forUser ? { user_id: userId } : {}),
+          // LiteLLM leaves an administrator's new key without an owner unless it is named.
+          ...(forUser ? { user_id: userId } : session?.isAdmin ? { user_id: session.userId } : {}),
         });
         setCreated(key);
       }}

@@ -563,6 +563,7 @@ export const actions = {
       method: "POST",
       body: { ...key, ...(groups ? { metadata: { loom_groups: groups } } : {}) },
     }),
+  uncapSession: () => request("/loom/api/admin/session/uncap", anything, { method: "POST" }),
   setKeyGroups: (token: string, groups: GroupChoice | null) =>
     request(`/loom/api/admin/keys/${encodeURIComponent(token)}/groups`, anything, { method: "PUT", body: { groups } }),
   setUserGroups: (user_id: string, groups: Record<string, boolean>) =>

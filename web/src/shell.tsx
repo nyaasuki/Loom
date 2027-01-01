@@ -53,7 +53,7 @@ export function Shell() {
               管理员
             </Link>
             <Link to="/" className={`rounded py-1 ${inAdmin ? "" : "bg-indigo-soft text-indigo font-medium"}`}>
-              个人
+              我的使用
             </Link>
           </div>
         ) : null}

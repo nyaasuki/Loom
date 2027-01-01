@@ -132,7 +132,7 @@ async def change_balance(change: BalanceChange, operator_id: str, idempotency_ke
     if change.kind == "clear" and (current.available is None or current.available <= 0):
         raise HTTPException(409, "This user has no balance to clear")
     rows: Final = await _write(change, amount, current.spend, operator_id, idempotency_key)
-    await upstream.forget_cached_user(change.user_id)
+    await upstream.forget_cached(change.user_id)
     if rows:
         return rows[0]
     raced: Final = await _entry_for(idempotency_key)

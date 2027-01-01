@@ -33,6 +33,7 @@ FROM "LiteLLM_CredentialsTable" WHERE credential_info ? 'loom_channel'
 """
 _READ_TAGS: Final = "SELECT name, to_jsonb(keywords)::text AS keywords FROM loom.group_tag ORDER BY created_at, name"
 _READ_ACCESS: Final = "SELECT user_id, group_id, allowed FROM loom.group_access"
+_READ_ADMINS: Final = """SELECT user_id FROM "LiteLLM_UserTable" WHERE user_role = 'proxy_admin'"""
 
 
 class Choice(BaseModel):
@@ -72,9 +73,13 @@ class Plan:
     channels: Mapping[str, Channel] = field(default_factory=dict)
     tags: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     access: Mapping[tuple[str, str], bool] = field(default_factory=dict)
+    admins: frozenset[str] = frozenset()
 
     def open_to(self, group: Group, users: Sequence[str]) -> bool:
-        return group.enabled and all(self.access.get((user, group.id), group.selectable) for user in users)
+        """Administrators may use groups that are closed to users, unless someone barred them by name."""
+        return group.enabled and all(
+            self.access.get((user, group.id), group.selectable or user in self.admins) for user in users
+        )
 
     def order(self, asked: Asked, model: str) -> tuple[Group | None, ...]:
         """None stands for models outside any channel, which only keys without a choice can use, as a last resort."""
@@ -218,6 +223,7 @@ async def reread() -> None:
     channels: Final = await upstream.query(_READ_CHANNELS)
     tags: Final = await upstream.query(_READ_TAGS)
     access: Final = await upstream.query(_READ_ACCESS)
+    admins: Final = await upstream.query(_READ_ADMINS)
     _latest = Plan(
         groups={
             str(row["id"]): Group(
@@ -232,6 +238,7 @@ async def reread() -> None:
         channels={str(row["id"]): Channel(int(str(row["priority"])), bool(row["enabled"])) for row in channels},
         tags={str(row["name"]): tuple(json.loads(str(row["keywords"]))) for row in tags},
         access={(str(row["user_id"]), str(row["group_id"])): bool(row["allowed"]) for row in access},
+        admins=frozenset(str(row["user_id"]) for row in admins),
     )
     _read_at = started
 

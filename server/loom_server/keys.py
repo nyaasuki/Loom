@@ -32,7 +32,7 @@ class KeyChange(BaseModel):
 
 
 async def change_own_key(request: Request, user_id: str, token: str, change: KeyChange) -> None:
-    if not await upstream.from_console(request):
+    if await upstream.console_session(request) is None:
         raise HTTPException(403, "Sign in to the console to change a key")
     if not await upstream.query(_OWN_KEY, token, user_id):
         raise HTTPException(404, "You have no such key")
@@ -46,6 +46,14 @@ async def change_own_key(request: Request, user_id: str, token: str, change: Key
             await _check_open(user_id, change.groups, metadata)
         fields["metadata"] = _with_groups(metadata, change.groups)
     await upstream.update_key(request.app, token, fields)
+
+
+async def lift_session_cap(request: Request) -> None:
+    """LiteLLM lets a console session spend $1. Administrators are not limited, so their sessions are not either."""
+    session: Final = await upstream.console_session(request)
+    if session is None:
+        raise HTTPException(403, "Sign in to the console first")
+    await upstream.lift_session_cap(session)
 
 
 async def set_groups(request: Request, token: str, wanted: Choice | None) -> None:

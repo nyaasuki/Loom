@@ -56,11 +56,12 @@ async def live_spend(user_id: str, recorded: float, granted: float | None) -> fl
     return await get_current_spend(counter_key=user_counter(user_id), fallback_spend=recorded, max_budget=granted)
 
 
-async def forget_cached_user(user_id: str) -> None:
+async def forget_cached(key: str) -> None:
+    """Makes every worker read this user id or stored token from the database again."""
     from litellm.proxy.common_utils.cache_invalidation_pubsub import evict_and_broadcast
     from litellm.proxy.proxy_server import user_api_key_cache
 
-    await evict_and_broadcast(cache_keys=(user_id,), user_api_key_cache=user_api_key_cache)
+    await evict_and_broadcast(cache_keys=(key,), user_api_key_cache=user_api_key_cache)
 
 
 def team_keys_use_balance() -> bool:
@@ -469,17 +470,23 @@ async def update_key(app: FastAPI, token: str, change: Row) -> None:
     await _call_as_proxy(app, "POST", "/key/update", json={"key": token, **change})
 
 
-async def from_console(request: Request) -> bool:
-    """Whether the caller signed in, as opposed to using a key that an application holds."""
+async def console_session(request: Request) -> str | None:
+    """The stored token of the caller's console session. None for keys that an application holds."""
     from litellm.proxy.utils import hash_token
 
     credential: Final = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     rows: Final = await query(
-        'SELECT 1 AS found FROM "LiteLLM_VerificationToken" WHERE token = $1 AND team_id = $2',
+        'SELECT token FROM "LiteLLM_VerificationToken" WHERE token = $1 AND team_id = $2',
         hash_token(credential),
-        "litellm-dashboard",
+        _CONSOLE_TEAM,
     )
-    return bool(rows)
+    return str(rows[0]["token"]) if rows else None
+
+
+async def lift_session_cap(token: str) -> None:
+    """LiteLLM's own endpoint cannot change a console session, whose team exists only in name."""
+    await query('UPDATE "LiteLLM_VerificationToken" SET max_budget = NULL WHERE token = $1 RETURNING token', token)
+    await forget_cached(token)
 
 
 async def check_password(password: str) -> None:

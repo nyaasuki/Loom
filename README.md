@@ -59,7 +59,8 @@ docker compose -f deploy/docker-compose.yml up -d --build
 - 没有绑定用户的密钥不受余额限制。没有价格的模型不扣余额，除非在模型页打开“拒绝调用没有价格的模型”。管理员概览页会提醒这两种情况。
 - 设置加价后，花费按“模型价格 ×（1 + 加价）+ 每次请求加收”计算。供应商有单独设置时不再叠加默认加价。请求走分组时，结果还要乘以分组倍率。
 - 发生故障切换时，花费按实际回答的模型和分组计算。用户不需要有备用模型的权限，但只会用到他可用的分组。
-- 对话测试从自己的余额扣费。LiteLLM 另外限制每次登录最多花 1 美元，可以在 `deploy/proxy.yaml` 的 `litellm_settings` 里用 `max_ui_session_budget` 调整。
+- 管理员也能使用个人页面：建自己的密钥、选分组、对话、看自己的日志。管理员默认不限额度，花费照常记录，还可以选“不允许用户选择”的分组。
+- 对话测试从自己的余额扣费。LiteLLM 另外限制普通用户每次登录最多花 1 美元，可以在 `deploy/proxy.yaml` 的 `litellm_settings` 里用 `max_ui_session_budget` 调整。
 - 不要绕过控制台、直接用 LiteLLM 的接口给用户设置 `max_budget` 或 `budget_duration`，那样不会留下流水。
 
 ## 渠道和分组

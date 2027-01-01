@@ -360,6 +360,12 @@ async def delete_tag(_: Admin, name: str) -> Row:
     return {"name": name}
 
 
+@router.post("/admin/session/uncap")
+async def uncap_session(request: Request, _: Admin) -> Row:
+    await keys.lift_session_cap(request)
+    return {"capped": False}
+
+
 @router.put("/admin/keys/{token}/groups")
 async def set_key_groups(request: Request, _: Admin, token: str, wanted: KeyGroups) -> Row:
     await keys.set_groups(request, token, wanted.groups)

@@ -31,6 +31,8 @@ type Open =
 const NO_MODELS = "no-default-models";
 const ALL_MODELS = "all-proxy-models";
 
+const ADMIN = "proxy_admin";
+
 const nameOf = (user: User) => user.user_email ?? user.user_alias ?? userLabel(user.user_id) ?? "";
 
 export function Users() {
@@ -378,22 +380,29 @@ function EditUser({ user, onClose }: { user: User; onClose: () => void }) {
   const [tpm, setTpm] = useState(limitText(user.tpm_limit));
   const [access, setAccess] = useState(() => accessOf(user));
   const models = { all: [ALL_MODELS], none: [NO_MODELS], some: [...access.models] }[access.kind];
+  const [attempt] = useState(() => crypto.randomUUID());
+  const promoted = role === ADMIN && user.user_role !== ADMIN;
+  const demoted = role !== ADMIN && user.user_role === ADMIN;
   return (
     <FormDialog
       title={`编辑用户：${nameOf(user)}`}
       submit="保存"
       done="用户已保存"
       disabled={isIncomplete(access)}
-      onSubmit={() =>
-        actions.updateUser({
+      onSubmit={async () => {
+        await actions.updateUser({
           user_id: user.user_id,
           user_alias: alias.trim(),
           rpm_limit: asLimit(rpm),
           tpm_limit: asLimit(tpm),
           models,
           ...(role === user.user_role ? {} : { user_role: role }),
-        })
-      }
+        });
+        if (promoted && user.available !== null) {
+          const change = { user_id: user.user_id, kind: "unlimit", amount: "0", note: "改为管理员" };
+          await actions.changeBalance(change, attempt);
+        }
+      }}
       onClose={onClose}
     >
       <TextField label="名称" value={alias} onChange={(event) => setAlias(event.target.value)} />
@@ -408,6 +417,12 @@ function EditUser({ user, onClose }: { user: User; onClose: () => void }) {
           </Select>
         )}
       </Field>
+      {promoted && user.available !== null ? (
+        <Notice tone="warn">管理员默认不限额度，保存后该用户的余额不再生效。</Notice>
+      ) : null}
+      {demoted && user.available === null ? (
+        <Notice tone="warn">该用户改为其他角色后仍然不限额度。需要限制时，请再到“调整余额”里设置。</Notice>
+      ) : null}
       <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />
       <ModelAccessField value={access} all allowNone onChange={setAccess} />
       {access.kind === "none" ? (
@@ -540,6 +555,7 @@ function CreateUser({ onClose }: { onClose: () => void }) {
   const [userId, setUserId] = useState<string | null>(null);
   const [topup] = useState(() => crypto.randomUUID());
   const [saved, setSaved] = useState(false);
+  const isAdmin = role === ADMIN;
   if (saved) return <PasswordHandover email={email} password={password} onClose={onClose} />;
 
   // The user id is kept, so a retry after a failed step continues instead of creating a second user.
@@ -550,13 +566,13 @@ function CreateUser({ onClose }: { onClose: () => void }) {
         await actions.createUser({
           user_email: email.trim(),
           user_role: role,
-          max_budget: 0,
+          max_budget: isAdmin ? null : 0,
           ...(alias.trim() ? { user_alias: alias.trim() } : {}),
         })
       ).user_id;
     setUserId(id);
     await actions.updateUser({ user_id: id, password });
-    if (Number(amount) > 0) {
+    if (!isAdmin && Number(amount) > 0) {
       await actions.changeBalance({ user_id: id, kind: "topup", amount, note: "初始余额" }, topup);
     }
     setSaved(true);
@@ -588,15 +604,19 @@ function CreateUser({ onClose }: { onClose: () => void }) {
           )}
         </Field>
       </div>
-      <TextField
-        label="初始余额（美元）"
-        hint="留空则为 0，充值之前不能调用模型。"
-        type="number"
-        min="0"
-        step="any"
-        value={amount}
-        onChange={(event) => setAmount(event.target.value)}
-      />
+      {isAdmin ? (
+        <p className="text-muted">管理员默认不限额度，花费照常记录。</p>
+      ) : (
+        <TextField
+          label="初始余额（美元）"
+          hint="留空则为 0，充值之前不能调用模型。"
+          type="number"
+          min="0"
+          step="any"
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+        />
+      )}
       <TextField
         label="初始密码"
         hint={PASSWORD_HINT}
