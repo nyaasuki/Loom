@@ -55,13 +55,15 @@ export function IconField({
                   {text}
                 </option>
               ))}
-              <optgroup label="内置图标">
-                {brands.map(({ icon, label }) => (
-                  <option key={icon} value={icon}>
-                    {label}
-                  </option>
-                ))}
-              </optgroup>
+              {brands.map(({ kind, marks }) => (
+                <optgroup key={kind} label={kind}>
+                  {marks.map(({ icon, label }) => (
+                    <option key={icon} value={icon}>
+                      {label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
             </Select>
             {source === "letters" ? (
               <Input
