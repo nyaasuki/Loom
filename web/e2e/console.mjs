@@ -1,12 +1,14 @@
 /**
  * Walks both consoles against a running proxy: a new user is created, credited, signs in, makes a key, spends,
  * tries the chat page, runs out of balance and is refused. An administrator edits the user, the key and a model, marks
- * prices up, sets a backup model, and sells one model through two groups. Run it after every LiteLLM upgrade.
+ * prices up, sets a backup model, sells one model through two groups, and runs a team. Run it after every LiteLLM
+ * upgrade.
  *
  *   LOOM_URL=http://localhost:4000 LOOM_ADMIN_USER=... LOOM_ADMIN_PASSWORD=... LOOM_TEST_MODEL=... npm run test:browser
  *
  * LOOM_TEST_MODEL must have a price. Point it at a mocked model to avoid provider charges.
- * Set LOOM_SCREENSHOTS to a directory to keep a picture of every page.
+ * Set LOOM_SCREENSHOTS to a directory to keep a picture of every page, and LOOM_TEST_PARTS to a few of the parts at the
+ * end of this file, such as "groups,team", to run only those.
  */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -20,19 +22,24 @@ const model = process.env.LOOM_TEST_MODEL;
 const shots = process.env.LOOM_SCREENSHOTS;
 assert(adminPassword && model, "Set LOOM_ADMIN_PASSWORD and LOOM_TEST_MODEL");
 
-const email = `loom-e2e-${Date.now()}@example.com`;
+const stamp = Date.now();
+const email = `loom-e2e-${stamp}@example.com`;
+/** The user's name from the moment an administrator gives them one. */
+const person = `测试用户 ${stamp}`;
 const ownPassword = `Own-${crypto.randomUUID()}`;
-const alias = `loom-e2e-${Date.now()}`;
+const alias = `loom-e2e-${stamp}`;
 const problems = [];
 let expectedFailure = false;
 
 const browser = await chromium.launch();
 
+/** Most of the walk runs without motion, which is quicker. One visitor sees it all move. */
 async function openPage(options = {}) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 860 },
     deviceScaleFactor: shots ? 2 : 1,
     locale: "zh-CN",
+    reducedMotion: "reduce",
     ...options,
   });
   const page = await context.newPage();
@@ -44,11 +51,17 @@ async function openPage(options = {}) {
   return page;
 }
 
+const snap = async (page, name) => {
+  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+};
+
 async function visit(page, name, path) {
   await page.goto(`${url}/loom${path}`);
-  await page.waitForLoadState("networkidle");
+  await page.getByRole("heading", { level: 1 }).first().waitFor();
+  // Live pages keep asking for new requests, so the network may never fall silent.
+  await page.waitForLoadState("networkidle", { timeout: 1_000 }).catch(() => {});
   assert.equal(await page.getByText("加载失败").count(), 0, `${path} failed to load`);
-  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+  await snap(page, name);
 }
 
 async function signIn(page, user, password) {
@@ -65,88 +78,9 @@ const chat = (key, name = model) =>
     body: JSON.stringify({ model: name, messages: [{ role: "user", content: "ping" }] }),
   });
 
-async function changeBalance(page, action, amount) {
-  const row = page.getByRole("row", { name: email });
-  await row.getByRole("button", { name: "调整余额" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("group", { name: "操作" }).getByRole("button", { name: action }).click();
-  if (amount) await dialog.getByLabel("金额（美元）").fill(amount);
-  await dialog.locator("button[type=submit]").click();
-  await dialog.waitFor({ state: "detached" });
-}
-
-/** Opens a row's dialog, lets the caller fill it in, and saves. */
-async function edit(page, row, fill) {
-  await page.getByRole("row", { name: row }).getByRole("button", { name: "编辑" }).click();
-  const dialog = page.getByRole("dialog");
-  await fill(dialog);
-  await dialog.locator("button[type=submit]").click();
-  await dialog.waitFor({ state: "detached" });
-}
-
-async function changeModel(page) {
-  const name = `loom-e2e-model-${Date.now()}`;
-  const row = page.getByRole("row", { name });
-  await visit(page, "admin-models", "/admin/models");
-  await page.getByRole("button", { name: "添加模型" }).click();
-  await page.getByLabel("名称", { exact: true }).fill(name);
-  await page.getByLabel("供应商模型").fill("openai/gpt-4o");
-  await page.getByLabel("供应商密钥").fill("not-a-real-key");
-  await page.getByLabel("接口地址（可选）").fill("http://127.0.0.1:9/v1");
-  await page.getByRole("dialog").locator("button[type=submit]").click();
-  await row.waitFor();
-
-  await edit(page, name, async (dialog) => {
-    await dialog.getByRole("button", { name: "单独定价" }).click();
-    await dialog.getByLabel("输入").fill("7");
-    await dialog.getByLabel("输出").fill("9");
-  });
-  await row.getByText("单独定价").waitFor();
-  await row.getByText("$7", { exact: true }).waitFor();
-  await edit(page, name, (dialog) => dialog.getByRole("button", { name: "跟随价格同步" }).click());
-  await row.getByText("单独定价").waitFor({ state: "detached" });
-
-  await row.getByRole("button", { name: "停用" }).click();
-  await row.getByText("已停用").waitFor();
-  await row.getByRole("button", { name: "启用" }).click();
-  await row.getByText("已停用").waitFor({ state: "detached" });
-
-  await row.getByRole("button", { name: "测试" }).click();
-  await page.getByText(`“${name}”连接失败`).waitFor({ timeout: 60_000 });
-  await page.getByRole("button", { name: "关闭" }).click();
-  await row.getByRole("button", { name: "删除" }).click();
-  await page.getByRole("dialog").locator("button[type=submit]").click();
-  await row.waitFor({ state: "detached" });
-}
-
-/** Marks prices up for everyone, and checks that a user sees the price they pay. */
-async function markUp(admin, user) {
-  await visit(user, "user-models", "/models");
-  const price = async () => {
-    const cells = await user.getByRole("row", { name: model }).first().getByRole("cell").allInnerTexts();
-    return Number(cells.at(-2).replace(/[$,]/g, ""));
-  };
-  const before = await price();
-  const setDefault = (percent) => edit(admin, /^默认/, (dialog) => dialog.getByLabel("加价（%）").fill(percent));
-  await visit(admin, "admin-markup-before", "/admin/markup");
-  const earlier = (await admin.getByRole("row", { name: /^默认/ }).getByRole("cell").nth(1).innerText()).replace(
-    "%",
-    "",
-  );
-  await setDefault("100");
-  await admin.getByRole("row", { name: /^默认/ }).getByText("$2.00").waitFor();
-  await visit(admin, "admin-markup", "/admin/markup");
-  await visit(admin, "admin-models-marked", "/admin/models");
-  await user.reload();
-  await user.getByRole("row", { name: model }).first().waitFor();
-  if (earlier === "0") assert.equal(await price(), before * 2, "users see the marked-up price");
-  await visit(admin, "admin-markup", "/admin/markup");
-  await setDefault(earlier);
-}
-
-/** Calls LiteLLM as the signed-in administrator, for what the pages leave out, such as mocked answers. */
-const call = (admin, method, path, body) =>
-  admin.evaluate(
+/** Calls LiteLLM as the signed-in person, for what the pages leave out, such as mocked answers. */
+const call = (page, method, path, body) =>
+  page.evaluate(
     async ([method, path, body]) => {
       const token = document.cookie.match(/token=([^;]+)/)[1];
       const { key } = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
@@ -156,10 +90,166 @@ const call = (admin, method, path, body) =>
     [method, path, body],
   );
 
-const submit = async (page) => {
-  await page.getByRole("dialog").locator("button[type=submit]").click();
-  await page.getByRole("dialog").waitFor({ state: "detached" });
-};
+const item = (page, name) => page.getByRole("listitem", { name, exact: typeof name === "string" });
+const sheet = (page) => page.getByRole("dialog");
+const part = (page, name) => page.getByRole("radio", { name, exact: true });
+const gone = (locator) => locator.waitFor({ state: "detached" });
+
+/** Opens a sheet with a button, and returns it. */
+async function open(page, button) {
+  await page
+    .getByRole("button", { name: button, exact: typeof button === "string" })
+    .first()
+    .click();
+  await sheet(page).waitFor();
+  return sheet(page);
+}
+
+async function save(page) {
+  await sheet(page).locator("button[type=submit]").click();
+  await gone(sheet(page));
+}
+
+async function close(page) {
+  await sheet(page).getByRole("button", { name: "关闭", exact: true }).first().click();
+  await gone(sheet(page));
+}
+
+/** Deleting asks once more in the same row. */
+async function confirm(page, action, answer = "删除") {
+  await sheet(page).getByRole("button", { name: action, exact: true }).click();
+  await sheet(page).getByRole("button", { name: answer, exact: true }).click();
+  await gone(sheet(page));
+}
+
+async function pick(page, scope, label, option) {
+  await scope.getByRole("combobox", { name: label, exact: true }).click();
+  await page
+    .getByRole("option", { name: option, exact: typeof option === "string" })
+    .first()
+    .click();
+  await gone(page.getByRole("listbox"));
+}
+
+/** Types an amount instead of sliding to it. */
+async function enterAmount(scope, label, amount) {
+  await scope.getByRole("button", { name: /输入数字$/ }).click();
+  await scope.getByLabel(`${label}，美元`).fill(amount);
+}
+
+async function findUser(page, search) {
+  await visit(page, "admin-users", "/admin/users");
+  await page.getByRole("searchbox", { name: "搜索用户" }).fill(search);
+}
+
+const manage = (page, name) => open(page, `管理 ${name}`);
+
+async function deleteUser(page, search, name) {
+  await findUser(page, search);
+  await manage(page, name);
+  await confirm(page, "删除用户");
+  await page.getByText("没有符合条件的用户。").waitFor();
+}
+
+async function takeBalance(page, name, amount) {
+  const dialog = await manage(page, name);
+  await part(page, "余额").click();
+  await dialog.getByLabel("扣减余额").fill(amount);
+  await dialog.locator("button[type=submit]").click();
+}
+
+/** Makes a key and returns it. Its line opens afterwards. */
+async function makeKey(page, name, button = "新建密钥") {
+  const dialog = await open(page, button);
+  await dialog.getByLabel("名称", { exact: true }).fill(name);
+  await dialog.locator("button[type=submit]").click();
+  await dialog.getByText("完整的密钥只显示这一次").waitFor();
+  const key = await dialog.locator("code").first().innerText();
+  await dialog.getByRole("button", { name: "存好了，去排线路" }).click();
+  await page.waitForURL(/\/keys\/[0-9a-f]+$/);
+  return key;
+}
+
+async function ask(page, text) {
+  await page.getByLabel("消息").fill(text);
+  await page.getByLabel("消息").press("Enter");
+}
+
+const answers = (page) => page.getByRole("log").getByText(/输出 [\d,]+ tokens/);
+
+/** LiteLLM writes its request log in batches, so a request shows up after a few seconds. */
+async function waitForRequest(page, name, path, found) {
+  for (let attempt = 0; attempt < 10 && !(await found.first().isVisible()); attempt++) {
+    await page.waitForTimeout(attempt && 3_000);
+    await visit(page, name, path);
+  }
+  await found.first().click();
+}
+
+async function changeModel(page) {
+  const name = `loom-e2e-model-${Date.now()}`;
+  const row = item(page, name);
+  await visit(page, "admin-models", "/admin/models");
+  const add = await open(page, "添加模型");
+  await add.getByLabel("名称，用户调用时填这个").fill(name);
+  await add.getByLabel("供应商模型").fill("openai/gpt-4o");
+  await add.getByLabel("供应商密钥").fill("not-a-real-key");
+  await add.getByLabel("接口地址（可选）").fill("http://127.0.0.1:9/v1");
+  await save(page);
+  await row.waitFor();
+
+  await open(page, `设置 ${name}`);
+  await part(page, "单独定价").click();
+  await sheet(page).getByLabel("输入，每百万").fill("7");
+  await sheet(page).getByLabel("输出，每百万").fill("9");
+  await save(page);
+  await row.getByText("单独定价").waitFor();
+  await row.getByText("输入 $7").waitFor();
+  await open(page, `设置 ${name}`);
+  await part(page, "跟随价格同步").click();
+  await save(page);
+  await row.getByText("跟随同步").waitFor();
+
+  const working = page.getByRole("switch", { name: `启用 ${name}` });
+  for (const on of [false, true]) {
+    await working.click();
+    await page.locator(`[role=switch][aria-label="启用 ${name}"][aria-checked="${on}"]:not(:disabled)`).waitFor();
+  }
+
+  await page.getByRole("button", { name: `测试 ${name}` }).click();
+  await row
+    .getByRole("status")
+    .filter({ hasText: /失败|连不上|没通过/ })
+    .waitFor({ timeout: 60_000 });
+  await open(page, `设置 ${name}`);
+  await confirm(page, "删除模型");
+  await gone(row);
+}
+
+/** Marks prices up for everyone, and checks that a user sees the price they pay. */
+async function markUp(admin, user) {
+  const price = async () => {
+    await visit(user, "user-models", "/models");
+    const text = await item(user, model).innerText();
+    return Number(/输出 \$([\d.,]+)/.exec(text)[1].replaceAll(",", ""));
+  };
+  const before = await price();
+  await visit(admin, "admin-markup-before", "/admin/markup");
+  const percent = admin.getByLabel("默认加价，百分比");
+  const earlier = await percent.inputValue();
+  const setDefault = async (value) => {
+    await percent.fill(value);
+    const bar = admin.getByRole("region", { name: "还没保存的改动" });
+    await bar.getByRole("button", { name: "保存" }).click();
+    await gone(bar);
+  };
+  await setDefault("100");
+  await snap(admin, "admin-markup");
+  await visit(admin, "admin-models-marked", "/admin/models");
+  if (earlier === "0") assert.equal(await price(), before * 2, "users see the marked-up price");
+  await visit(admin, "admin-markup", "/admin/markup");
+  await setDefault(earlier);
+}
 
 /** Two channels serve one model. The cheaper group fails, so the dearer one answers and sets the price. */
 async function useGroups(admin, user) {
@@ -171,30 +261,37 @@ async function useGroups(admin, user) {
     [`秘密甲 ${stamp}`, "litellm.InternalServerError"],
     [`秘密乙 ${stamp}`, "pong"],
   ];
-  await edit(admin, email, (dialog) => dialog.getByRole("button", { name: "全部模型" }).click());
+  await findUser(admin, email);
+  await manage(admin, person);
+  await part(admin, "限制").click();
+  await part(admin, "全部模型").click();
+  await save(admin);
+
   await visit(admin, "admin-channels-before", "/admin/channels");
   for (const [channel, answer] of channels) {
-    await admin.getByRole("button", { name: "添加渠道" }).click();
-    await admin.getByLabel("名称", { exact: true }).fill(channel);
-    await admin.getByLabel("图标", { exact: true }).selectOption({ label: "上传图片" });
-    await admin.getByLabel("上传图标").setInputFiles({
+    const dialog = await open(admin, "添加渠道");
+    await dialog.getByLabel("名称，只有管理员能看到").fill(channel);
+    await dialog.getByRole("group", { name: "图标" }).getByRole("radio").last().click();
+    await dialog.getByLabel("上传图片").setInputFiles({
       name: "icon.png",
       mimeType: "image/png",
       buffer: await admin.screenshot({ clip: { x: 0, y: 0, width: 200, height: 120 } }),
     });
-    await admin.getByRole("button", { name: "换一张" }).waitFor();
-    await admin.getByLabel("供应商密钥").fill("not-a-real-key");
-    if (shots) await admin.screenshot({ path: join(shots, "admin-add-channel.png") });
-    await submit(admin);
-    const row = admin.getByRole("row", { name: channel });
-    await row.getByRole("button", { name: "0 个模型" }).click();
-    await admin.getByLabel("添加模型", { exact: true }).fill(`${name} = gpt-4o`);
-    await admin.getByRole("dialog").locator("button[type=submit]").click();
-    await admin.getByRole("dialog").getByRole("cell", { name, exact: true }).waitFor();
-    if (shots) await admin.screenshot({ path: join(shots, "admin-channel-models.png") });
-    await admin.getByRole("button", { name: "关闭" }).click();
+    await dialog.getByText("已转成点阵").waitFor();
+    await dialog.getByLabel("供应商密钥").fill("not-a-real-key");
+    await snap(admin, "admin-add-channel");
+    await dialog.locator("button[type=submit]").click();
+    // Its models follow in the same place.
+    const lines = dialog.getByLabel("添加模型，一行一个");
+    await lines.or(item(admin, channel)).first().waitFor();
+    if (!(await lines.isVisible())) await open(admin, `${channel} 的模型`);
+    await lines.fill(`${name} = gpt-4o`);
+    await dialog.locator("button[type=submit]").click();
+    await item(admin, name).waitFor();
+    await snap(admin, "admin-channel-models");
+    await close(admin);
     const { items } = await call(admin, "GET", "/loom/api/admin/channels");
-    const { id } = items.find((item) => item.name === channel).models[0];
+    const { id } = items.find((entry) => entry.name === channel).models[0];
     await call(admin, "PATCH", `/model/${id}/update`, { litellm_params: { mock_response: answer } });
   }
 
@@ -204,108 +301,130 @@ async function useGroups(admin, user) {
     [dear, "3", channels[1][0], true, "AWS Bedrock"],
     [closed, "1", channels[1][0], false, "Azure"],
   ]) {
-    await admin.getByRole("button", { name: "新建分组" }).click();
-    await admin.getByLabel("名称", { exact: true }).fill(group);
-    await admin.getByLabel("图标", { exact: true }).selectOption({ label: brand });
-    await admin.getByLabel("价格倍率").fill(ratio);
-    await admin.getByLabel("标签（可选）").fill(`${tag}，${other}`);
-    await admin.getByRole("checkbox", { name: channel }).check();
-    if (!selectable) await admin.getByRole("checkbox", { name: /^允许用户选择/ }).uncheck();
-    if (shots) await admin.screenshot({ path: join(shots, "admin-add-group.png") });
-    await submit(admin);
+    const dialog = await open(admin, "新建分组");
+    await dialog.getByLabel("名称，用户能看到").fill(group);
+    await dialog.getByLabel("搜索图标").fill(brand);
+    await dialog.getByRole("button", { name: brand, exact: true }).click();
+    await dialog.getByLabel("价格倍率，数字").fill(ratio);
+    for (const text of [tag, other]) {
+      const known = dialog.getByRole("group", { name: "标签" }).getByRole("button", { name: text, exact: true });
+      if (await known.isVisible()) await known.click();
+      else {
+        await dialog.getByLabel("新标签，按回车加上").fill(text);
+        await dialog.getByLabel("新标签，按回车加上").press("Enter");
+      }
+    }
+    await dialog.getByRole("button", { name: channel, exact: true }).click();
+    if (!selectable) await dialog.getByRole("switch", { name: "允许用户选择" }).click();
+    await snap(admin, "admin-add-group");
+    await save(admin);
+    await item(admin, group).waitFor();
   }
-  await admin.getByRole("button", { name: `编辑 ${tag}` }).click();
-  await admin.getByLabel("模型名称关键词").fill("claude");
-  await submit(admin);
+  await admin.getByLabel(`${tag} 的关键词`).fill("claude");
+  await admin.getByLabel(`${tag} 的关键词`).press("Enter");
+  await admin.getByRole("button", { name: `删除标签 ${tag}` }).waitFor();
 
   await visit(user, "user-keys-before-groups", "/keys");
-  await user.getByRole("button", { name: "创建密钥" }).first().click();
   const groupKey = `${alias}-groups`;
-  await user.getByLabel("名称").fill(groupKey);
-  await user.getByRole("dialog").getByRole("button", { name: "自己选择" }).click();
-  const add = user.getByLabel("添加分组");
-  assert(!(await add.innerText()).includes(closed), "a closed group is not offered");
-  for (const group of [cheap, dear]) await add.selectOption({ label: await optionOf(add, group) });
-  const tagged = user.getByRole("list", { name: `${tag} 的调用顺序` });
-  await tagged.getByText(dear).waitFor();
-  if (shots) await user.getByRole("dialog").screenshot({ path: join(shots, "user-key-groups.png") });
-  await user.getByRole("dialog").locator("button[type=submit]").click();
-  await user.getByText("密钥已创建").waitFor();
-  const key = await user.getByRole("dialog").locator("code").first().innerText();
-  await user.getByRole("button", { name: "我已保存" }).click();
+  const key = await makeKey(user, groupKey);
+  const line = user.locator("[data-slot=stage] li");
+  assert.equal(await user.getByText(closed).count(), 0, "a closed group is not offered");
+  for (const group of [cheap, dear]) {
+    if (!(await line.filter({ hasText: group }).isVisible()))
+      await user.getByRole("button", { name: new RegExp(group) }).click();
+    await line.filter({ hasText: group }).waitFor();
+  }
+  await part(user, "自己排").click();
+  const stops = await line.locator("b").allInnerTexts();
+  for (const extra of stops.filter((text) => text !== cheap && text !== dear)) {
+    const node = line.filter({ hasText: extra });
+    await node.focus();
+    await node.press("Delete");
+    await gone(node);
+  }
+  assert.deepEqual((await line.locator("b").allInnerTexts()).toSorted(), [cheap, dear].toSorted());
+  await user.waitForLoadState("networkidle", { timeout: 1_000 }).catch(() => {});
+  if ((await line.first().locator("b").innerText()) !== cheap) await line.filter({ hasText: cheap }).press("ArrowLeft");
+  await line.filter({ hasText: cheap }).filter({ hasText: "主用" }).waitFor();
+  await user.waitForTimeout(1_000);
+  await snap(user, "user-key-line");
+  const saved = await call(admin, "GET", `/key/info?key=${key}`);
+  assert.equal(saved.info.metadata.loom_groups.groups.length, 2, "the order is saved");
   assert.equal((await chat(key, name)).status, 200, "the second group answers after the first fails");
 
-  await edit(user, groupKey, (dialog) =>
-    dialog
-      .getByRole("list", { name: `${tag} 的调用顺序` })
-      .getByRole("button", { name: `上移 ${dear}` })
-      .click(),
-  );
-  const saved = await call(admin, "GET", `/key/info?key=${key}`);
-  assert.equal(saved.info.metadata.loom_groups.tags[tag].length, 2, "the order of a tag is saved");
   await user.reload();
-  const route = user.getByRole("row", { name: groupKey }).getByRole("list").first();
-  assert.match((await route.innerText()).replace(/\s+/g, " "), new RegExp(`主用.*${cheap}.*备用.*${dear}`));
-  const loaded = await route.locator("img").evaluateAll((images) => images.map((image) => image.naturalWidth > 0));
-  assert.deepEqual(loaded, [true, true], "both icons load");
-  if (shots) await user.screenshot({ path: join(shots, "user-key-route.png") });
+  await line.filter({ hasText: cheap }).filter({ hasText: "主用" }).waitFor();
+  // Models with this tag get an order of their own.
+  await part(user, `${tag} 模型`).click();
+  await line.filter({ hasText: dear }).press("ArrowLeft");
+  await line.filter({ hasText: dear }).filter({ hasText: "主用" }).waitFor();
+  await user.waitForTimeout(1_000);
+  const ordered = await call(admin, "GET", `/key/info?key=${key}`);
+  assert.equal(ordered.info.metadata.loom_groups.tags[tag].length, 2, "the order of a tag is saved");
+  await visit(user, "user-keys-groups", "/keys");
+  const ways = item(user, groupKey).locator("[data-way]");
+  assert.equal(await ways.count(), 3, "a row for the usual order and one for each tag");
 
   await visit(user, "user-models-groups", "/models");
   await user.getByRole("searchbox").fill(name);
-  assert.equal(await user.getByRole("row", { name }).count(), 2, "each group has its own price");
+  assert.equal(
+    await item(user, name)
+      .getByText(/^输入 /)
+      .count(),
+    2,
+    "each group has its own price",
+  );
   await visit(user, "user-chat-groups", "/chat");
-  await user.getByLabel("模型", { exact: true }).selectOption(name);
-  await user.getByLabel("分组", { exact: true }).selectOption({ label: dear });
+  await pick(user, user, "模型", name);
+  await pick(user, user, "分组", dear);
   await ask(user, "你好");
-  await user.getByText(/输出 \d+ tokens/).waitFor();
+  await answers(user).waitFor();
 
-  const movedIn = (page) => page.getByRole("row", { name: groupKey }).filter({ has: page.getByLabel(`${cheap}失败`) });
-  const moved = movedIn(user);
-  for (let attempt = 0; attempt < 10 && !(await moved.isVisible()); attempt++) {
-    await user.waitForTimeout(attempt && 3_000);
-    await visit(user, "user-usage-groups", "/usage");
-  }
-  await moved.getByRole("button", { name: "详情" }).click();
-  const stops = user.getByRole("list", { name: "请求链路" }).getByRole("listitem");
-  await stops.filter({ hasText: cheap }).filter({ hasText: "服务出错（500）" }).first().waitFor();
-  await stops.filter({ hasText: dear }).filter({ hasText: "回答了请求" }).waitFor();
+  const moved = (page) => page.getByRole("button", { name: new RegExp(`${name}，成功，查看详情`) });
+  const failedAt = (page) =>
+    page
+      .getByRole("listitem")
+      .filter({ has: moved(page), hasText: groupKey })
+      .getByLabel(new RegExp(`^${cheap}，`));
+  await waitForRequest(user, "user-logs-groups", "/logs", failedAt(user));
+  const trail = (page) => page.getByRole("list", { name: "请求走过的路" }).getByRole("listitem");
+  await trail(user).filter({ hasText: cheap }).filter({ hasText: "服务出错" }).first().waitFor();
+  await trail(user).filter({ hasText: dear }).filter({ hasText: "回答了" }).waitFor();
   assert(!(await user.content()).includes("秘密"), "users never see a channel");
-  if (shots) await user.screenshot({ path: join(shots, "user-request-groups.png") });
-  await user.getByRole("button", { name: "关闭" }).click();
+  await user.waitForTimeout(300);
+  await snap(user, "user-request-groups");
   await visit(admin, "admin-logs-groups", "/admin/logs");
-  await movedIn(admin).getByRole("button", { name: "详情" }).click();
-  const tried = admin.getByRole("list", { name: "请求链路" });
-  for (const [channel] of channels) await tried.getByText(`渠道 ${channel}`).first().waitFor();
-  await admin.getByRole("dialog").getByText("分组倍率 3").waitFor();
-  if (shots) await admin.screenshot({ path: join(shots, "admin-request-groups.png") });
+  await failedAt(admin).first().click();
+  for (const [channel] of channels) await trail(admin).getByText(channel).first().waitFor();
+  await admin.getByText(`按 ${dear} 的 3 倍计算`).waitFor();
+  await snap(admin, "admin-request-groups");
 
-  await visit(admin, "admin-users-groups", "/admin/users");
-  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
-  await admin.getByRole("row", { name: email }).getByRole("button", { name: "分组权限" }).click();
-  await admin.getByLabel(cheap).selectOption("no");
-  await admin.getByLabel(dear).selectOption("no");
-  if (shots) await admin.screenshot({ path: join(shots, "admin-user-groups.png") });
-  await submit(admin);
+  await findUser(admin, email);
+  await manage(admin, person);
+  await part(admin, "分组").click();
+  for (const group of [cheap, dear]) await pick(admin, sheet(admin), `${group} 的权限`, "单独禁止");
+  await snap(admin, "admin-user-groups");
+  await save(admin);
   assert.equal((await chat(key, name)).status, 429, "a forbidden group stops answering");
 
   await visit(admin, "admin-groups", "/admin/groups");
   for (const group of [cheap, dear, closed]) {
-    await admin.getByRole("row", { name: group }).getByRole("button", { name: "删除" }).click();
-    await submit(admin);
+    await open(admin, `设置 ${group}`);
+    await confirm(admin, "删除分组");
+    await gone(item(admin, group));
   }
   for (const unused of [tag, other]) {
-    await admin.getByRole("button", { name: `删除 ${unused}` }).click();
-    await submit(admin);
+    await admin.getByRole("button", { name: `删除标签 ${unused}` }).click();
+    await admin.getByRole("button", { name: `确认删除：删除标签 ${unused}` }).click();
+    await gone(admin.getByLabel(`${unused} 的关键词`));
   }
   await visit(admin, "admin-channels", "/admin/channels");
   for (const [channel] of channels) {
-    await admin.getByRole("row", { name: channel }).getByRole("button", { name: "删除" }).click();
-    await submit(admin);
+    await open(admin, `设置 ${channel}`);
+    await confirm(admin, "删除渠道");
+    await gone(item(admin, channel));
   }
 }
-
-const optionOf = async (select, name) =>
-  (await select.locator("option").allInnerTexts()).find((text) => text.startsWith(name));
 
 /** Gives a model that always fails a backup. */
 async function addBackup(admin) {
@@ -316,102 +435,89 @@ async function addBackup(admin) {
     litellm_params: params,
     model_info: {},
   });
-  const row = admin.getByRole("row", { name });
+  const row = item(admin, name);
   await visit(admin, "admin-routing-before", "/admin/routing");
-  await admin.getByRole("button", { name: "添加备用模型" }).click();
-  await admin.getByLabel("模型", { exact: true }).selectOption(name);
-  await admin.getByLabel("第一备用").selectOption(model);
-  if (shots) await admin.screenshot({ path: join(shots, "admin-add-backup.png") });
-  await admin.getByRole("dialog").locator("button[type=submit]").click();
-  await row.getByText(`1. ${model}`).waitFor();
+  await pick(admin, admin, "给哪个模型加备用", name);
+  await pick(admin, admin, `给 ${name} 加备用模型`, model);
+  await row.getByRole("button", { name: `去掉 ${model}` }).waitFor();
+  await admin.getByText(`${name} 的备用模型已保存`).waitFor();
 
-  const retries = admin.getByLabel("重试次数");
+  const retries = admin.getByRole("spinbutton", { name: /次$/ }).first();
   const before = await retries.inputValue();
   for (const value of [before === "3" ? "4" : "3", before]) {
     await retries.fill(value);
-    await admin.getByRole("button", { name: "保存设置" }).click();
-    await admin.getByRole("button", { name: "保存设置", disabled: true }).waitFor();
+    const bar = admin.getByRole("region", { name: "还没保存的改动" });
+    await bar.getByRole("button", { name: "保存" }).click();
+    await gone(bar);
   }
   await visit(admin, "admin-routing", "/admin/routing");
 
   await visit(admin, "admin-chat", "/chat");
-  await admin.getByLabel("模型", { exact: true }).selectOption(name);
+  await pick(admin, admin, "模型", name);
   await ask(admin, "ping");
-  await admin.getByText(/输出 \d+ tokens/).waitFor({ timeout: 30_000 });
+  await answers(admin).waitFor({ timeout: 30_000 });
 
   await visit(admin, "admin-routing", "/admin/routing");
-  await row.getByRole("button", { name: "删除" }).click();
-  await admin.getByRole("dialog").locator("button[type=submit]").click();
-  await row.waitFor({ state: "detached" });
+  await row.getByRole("button", { name: `去掉 ${model}` }).click();
+  await admin.getByText(`${name} 不再有备用模型`).waitFor();
   await call(admin, "POST", "/model/delete", { id: model_id });
-}
-
-async function ask(page, text) {
-  await page.getByLabel("消息").fill(text);
-  await page.getByLabel("消息").press("Enter");
 }
 
 /** A visitor registers with one code and tops up with another. */
 async function registerWithCodes(admin) {
   const visitorEmail = `loom-e2e-visitor-${Date.now()}@example.com`;
   await visit(admin, "admin-codes-empty", "/admin/codes");
-  const mode = admin.getByRole("group", { name: "自助注册" });
-  await mode.getByRole("button", { name: "凭兑换码" }).click();
+  await part(admin, "凭兑换码").click();
   await admin.getByText("有兑换码的人可以在登录页注册").waitFor();
-  await admin.getByRole("button", { name: "生成兑换码" }).click();
-  await admin.getByLabel("面额（美元）").fill("4");
-  await admin.getByLabel("数量").fill("3");
-  await admin.getByLabel("备注（可选）").fill(visitorEmail);
-  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  const dialog = await open(admin, "生成兑换码");
+  await enterAmount(dialog, "每个多少钱", "4");
+  await dialog.getByLabel("生成几个").fill("3");
+  await dialog.getByLabel("备注，只有管理员能看到").fill(visitorEmail);
+  await dialog.locator("button[type=submit]").click();
   const [first, second] = (await admin.getByRole("textbox", { name: "兑换码" }).inputValue()).split("\n");
-  await admin.getByRole("button", { name: "我已保存" }).click();
+  await admin.getByRole("button", { name: "我已经存好了" }).click();
 
-  const visitor = await openPage();
+  const visitor = await openPage({ reducedMotion: "no-preference" });
   await visitor.goto(`${url}/loom/login`);
   await visitor.getByRole("link", { name: "没有账号，去注册" }).click();
   await visitor.getByRole("heading", { name: "注册 Loom" }).waitFor();
-  await visitor.getByLabel("邮箱").fill(visitorEmail);
+  await visitor.getByLabel("邮箱", { exact: true }).fill(visitorEmail);
   await visitor.getByLabel("密码").fill(`Own-${crypto.randomUUID()}`);
   await visitor.getByLabel("兑换码").fill(first);
-  if (shots) await visitor.screenshot({ path: join(shots, "register.png") });
-  await visitor.getByRole("button", { name: "注册" }).click();
-  await visitor.getByText("$4.00", { exact: true }).first().waitFor();
+  await snap(visitor, "register");
+  await visitor.getByRole("button", { name: "注册", exact: true }).click();
+  await visitor.getByRole("img", { name: "可用余额 $4.00" }).waitFor();
 
+  await visit(visitor, "user-ledger-before", "/ledger");
   const redeem = async (code) => {
-    await visitor.getByRole("button", { name: "使用兑换码" }).click();
-    await visitor.getByRole("dialog").getByLabel("兑换码").fill(code);
-    await visitor.getByRole("dialog").locator("button[type=submit]").click();
+    const sheet = await open(visitor, "使用兑换码");
+    await sheet.getByLabel("兑换码").fill(code);
+    await sheet.locator("button[type=submit]").click();
   };
   await redeem(second.toLowerCase());
-  await visitor.getByText("$8.00", { exact: true }).first().waitFor();
+  await gone(sheet(visitor));
+  await visitor.getByRole("heading", { name: /\$8\.00/ }).waitFor();
   expectedFailure = true;
   await redeem("0000-0000-0000-0000");
   await visitor.getByText("没有这个兑换码").waitFor();
   expectedFailure = false;
   await visit(visitor, "user-ledger-redeemed", "/ledger");
-  assert.equal(await visitor.getByRole("cell", { name: "兑换", exact: true }).count(), 2);
+  assert.equal(await visitor.getByRole("listitem").filter({ hasText: "兑换" }).count(), 2);
 
-  const batch = admin.getByRole("row", { name: visitorEmail });
   await admin.reload();
-  await batch.getByText("2 / 3").waitFor();
-  await batch.getByRole("button", { name: "查看" }).click();
-  await admin.getByRole("dialog").getByText(visitorEmail).first().waitFor();
-  if (shots) await admin.screenshot({ path: join(shots, "admin-codes-batch.png") });
-  await admin.getByRole("button", { name: "关闭", exact: true }).last().click();
-  await batch.getByRole("button", { name: "停用" }).click();
-  await admin.getByRole("dialog").locator("button[type=submit]").click();
-  await batch.getByRole("button", { name: "停用" }).waitFor({ state: "detached" });
-  await mode.getByRole("button", { name: "关闭" }).click();
-  await admin.getByText("只有管理员能新建用户").waitFor();
+  await item(admin, visitorEmail).getByText("用了 2 个，共 3 个").waitFor();
+  await open(admin, `查看 ${visitorEmail}`);
+  await sheet(admin).getByText(visitorEmail).nth(1).waitFor();
+  await snap(admin, "admin-codes-batch");
+  await confirm(admin, "停用这一批", "停用");
+  await item(admin, visitorEmail).getByText("不能再用").waitFor();
+  await part(admin, "不开放").click();
+  await admin.getByText("注册方式已保存").first().waitFor();
   await visitor.context().clearCookies();
   await visitor.goto(`${url}/loom/register`);
   await visitor.getByText("现在不开放注册").waitFor();
 
-  await visit(admin, "admin-users-registered", "/admin/users");
-  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(visitorEmail);
-  await admin.getByRole("row", { name: visitorEmail }).getByRole("button", { name: "删除" }).click();
-  await admin.getByRole("dialog").getByRole("button", { name: "删除用户" }).click();
-  await admin.getByText("没有符合条件的用户。").waitFor();
+  await deleteUser(admin, visitorEmail, visitorEmail);
 }
 
 /** A second administrator, who starts without a limit and uses the personal pages like any user. */
@@ -419,178 +525,179 @@ async function administratorsOwnUse(admin) {
   const bossEmail = `boss-${Date.now()}@example.com`;
   const bossKey = `loom-browser-boss-${Date.now()}`;
   await visit(admin, "admin-users", "/admin/users");
-  await admin.getByRole("button", { name: "新建用户" }).click();
-  const create = admin.getByRole("dialog");
+  const create = await open(admin, "新建用户");
   await create.getByLabel("邮箱").fill(bossEmail);
-  await create.getByLabel("角色").selectOption("proxy_admin");
-  assert.equal(await create.getByLabel("初始余额（美元）").count(), 0, "administrators have no balance to fill in");
+  await pick(admin, create, "角色", "管理员");
+  assert.equal(await create.getByText("初始余额").count(), 0, "administrators have no balance to fill in");
   const firstPassword = await create.getByLabel("初始密码").inputValue();
   await create.locator("button[type=submit]").click();
   await admin.getByRole("button", { name: "完成" }).click();
   await admin.getByRole("searchbox", { name: "搜索用户" }).fill(bossEmail);
-  await admin.getByRole("row", { name: bossEmail }).getByText("不限额度").waitFor();
+  await item(admin, bossEmail).getByText("不限额度").first().waitFor();
 
   const boss = await openPage();
   await signIn(boss, bossEmail, firstPassword);
-  await boss.waitForURL("**/loom/password");
-  await boss.getByLabel("当前密码").fill(firstPassword);
-  await boss.getByLabel("新密码", { exact: true }).fill(ownPassword);
-  await boss.getByLabel("再次输入新密码").fill(ownPassword);
-  await boss.getByRole("button", { name: "修改密码" }).click();
-  await boss.waitForURL("**/loom/login");
+  await setPassword(boss, firstPassword);
   await signIn(boss, bossEmail, ownPassword);
   await boss.waitForURL("**/loom/admin");
-  await boss.getByRole("link", { name: "我的使用" }).click();
-  await boss.getByText("不限额度").first().waitFor();
+  await boss.getByRole("link", { name: "我的", exact: true }).click();
+  await boss.getByRole("heading", { name: /你的额度不限/ }).waitFor();
 
   await visit(boss, "boss-keys", "/keys");
-  await boss.getByRole("button", { name: "创建密钥" }).first().click();
-  await boss.getByLabel("名称").fill(bossKey);
-  await boss.getByRole("dialog").locator("button[type=submit]").click();
-  await boss.getByText("密钥已创建").waitFor();
-  const key = await boss.getByRole("dialog").locator("code").first().innerText();
-  await boss.getByRole("button", { name: "我已保存" }).click();
-  await boss.getByRole("row", { name: bossKey }).waitFor();
+  const key = await makeKey(boss, bossKey);
   assert.equal((await chat(key)).status, 200, "an administrator's key works without a top-up");
-  await edit(boss, bossKey, (dialog) => dialog.getByLabel("花费上限（美元）").fill("3"));
-  await boss.getByRole("row", { name: bossKey }).getByText("$3.00").waitFor();
+  await visit(boss, "boss-keys", "/keys");
+  await open(boss, `设置${bossKey}`);
+  await sheet(boss).getByLabel("花费上限").fill("3");
+  await save(boss);
+  await item(boss, bossKey).getByText("上限 $3.00").waitFor();
 
   await visit(boss, "boss-chat", "/chat");
-  await boss.getByLabel("模型", { exact: true }).selectOption(model);
+  await pick(boss, boss, "模型", model);
   await ask(boss, "你好");
-  await boss.getByText(/输出 \d+ tokens/).waitFor();
+  await answers(boss).waitFor();
+  await boss.context().close();
 
-  await admin.getByRole("row", { name: bossEmail }).getByRole("button", { name: "删除" }).click();
-  await admin.getByRole("dialog").getByRole("button", { name: "删除用户" }).click();
-  await admin.getByText("没有符合条件的用户。").waitFor();
+  await deleteUser(admin, bossEmail, bossEmail);
 }
 
-try {
-  const admin = await openPage();
-  expectedFailure = true;
-  await signIn(admin, adminUser, "wrong");
-  await admin.getByText("账号或密码不正确。").waitFor();
-  expectedFailure = false;
-  await signIn(admin, adminUser, adminPassword);
-  await admin.waitForURL("**/loom/admin");
+async function setPassword(page, first) {
+  await page.waitForURL("**/loom/password");
+  await page.getByLabel("当前密码").fill(first);
+  await page.getByLabel("新密码", { exact: true }).fill(ownPassword);
+  await page.getByLabel("再次输入新密码").fill(ownPassword);
+  await page.getByRole("button", { name: "修改密码" }).click();
+  await page.waitForURL("**/loom/login");
+}
 
-  await visit(admin, "admin-users", "/admin/users");
-  await admin.getByRole("button", { name: "新建用户" }).click();
-  const create = admin.getByRole("dialog");
-  await create.getByLabel("邮箱").fill(email);
-  await create.getByLabel("初始余额（美元）").fill("5");
-  const firstPassword = await create.getByLabel("初始密码").inputValue();
-  if (shots) await admin.screenshot({ path: join(shots, "admin-create-user.png") });
-  await create.locator("button[type=submit]").click();
-  await admin.getByText("把登录信息发给用户").waitFor();
-  await admin.getByRole("button", { name: "完成" }).click();
-  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
-  await admin.getByRole("row", { name: email }).getByText("$5.00").waitFor();
+/** A team pays for its own keys. Its manager is an ordinary user. */
+async function useTeam(admin, user) {
+  const team = `团队 ${Date.now()}`;
+  const teamKey = `${alias}-team`;
+  const view = (page, name) => part(page, name).click();
+  await visit(admin, "admin-teams-before", "/admin/teams");
+  await open(admin, "新建团队");
+  await sheet(admin).getByLabel("名称").fill(team);
+  await save(admin);
+  await admin.waitForURL(/\/admin\/teams\/.+tab=members/);
+  await open(admin, "添加成员");
+  await sheet(admin).getByLabel("邮箱").fill(email);
+  await pick(admin, sheet(admin), "角色", /^管理者/);
+  await save(admin);
+  await item(admin, person).waitFor();
 
-  await edit(admin, email, async (dialog) => {
-    await dialog.getByLabel("名称").fill("测试用户");
-    await dialog.getByLabel("每分钟请求数").fill("500");
-    await dialog.getByRole("button", { name: "指定模型" }).click();
-    await dialog.getByRole("checkbox", { name: model, exact: true }).check();
-  });
-  await admin.getByRole("row", { name: email }).getByText("测试用户").waitFor();
+  await visit(user, "user-team-empty", "/teams");
+  await user.getByText("团队还没有余额。").waitFor();
+  const key = await makeKey(user, teamKey, "新建团队密钥");
+  assert((await chat(key)).status >= 400, "a team without money is refused");
+  await open(admin, "充值");
+  await enterAmount(sheet(admin), "自定义金额", "3");
+  await save(admin);
+  assert.equal((await chat(key)).status, 200, "the team pays for its key");
+  await user.getByRole("link", { name: "团队密钥" }).click();
+  await user.getByRole("heading", { name: /团队还有/ }).waitFor();
+  await item(user, teamKey).waitFor();
+  await snap(user, "user-team");
+  for (const [name, text] of [
+    ["成员", person],
+    ["日志", "次请求"],
+    ["流水", "充值"],
+    ["排行", "排行"],
+  ]) {
+    await view(user, name);
+    await user.getByText(text).first().waitFor();
+    assert.equal(await user.getByText("加载失败").count(), 0, `the team's ${name} failed to load`);
+    await snap(user, `user-team-${name}`);
+  }
+  await visit(admin, "admin-teams", "/admin/teams");
+  await open(admin, `管理${team}`);
+  await confirm(admin, "删除团队");
+  await gone(item(admin, team));
+  assert((await chat(key)).status >= 400, "a deleted team's key stops working");
+}
 
-  const user = await openPage({ colorScheme: "dark" });
-  await signIn(user, email, firstPassword);
-  await user.waitForURL("**/loom/password");
-  assert.equal(await user.locator("html").getAttribute("data-theme"), "light", "the console starts in light mode");
-  await user.getByLabel("当前密码").fill(firstPassword);
-  await user.getByLabel("新密码", { exact: true }).fill(ownPassword);
-  await user.getByLabel("再次输入新密码").fill(ownPassword);
-  await user.getByRole("button", { name: "修改密码" }).click();
-  await user.waitForURL("**/loom/login");
-  await signIn(user, email, ownPassword);
-  await user.getByText("可用余额").waitFor();
+/** What an administrator publishes reaches everyone once. */
+async function publish(admin, user) {
+  const title = `公告 ${Date.now()}`;
+  await visit(admin, "admin-announcements", "/admin/announcements");
+  await open(admin, "发布公告");
+  await sheet(admin).getByLabel("标题").fill(title);
+  await sheet(admin).getByLabel("正文（可选）").fill("**维护** 半小时 <b>x</b>");
+  await sheet(admin).getByRole("switch", { name: "排在最前面" }).click();
+  await save(admin);
+  await visit(user, "user-overview-news", "/");
+  await user.getByText(title).waitFor();
+  await user.getByRole("button", { name: "知道了" }).click();
+  await gone(user.getByText(title));
+  await visit(user, "user-news", "/news");
+  await user.locator("strong", { hasText: "维护" }).first().waitFor();
+  await visit(admin, "admin-operations", "/admin/operations");
+  await admin.getByText(title).first().waitFor();
+  const { items } = await call(admin, "GET", "/loom/api/admin/announcements");
+  await call(admin, "DELETE", `/loom/api/admin/announcements/${items.find((entry) => entry.title === title).id}`);
+}
 
-  await visit(user, "user-keys-empty", "/keys");
-  await user.getByRole("button", { name: "创建密钥" }).first().click();
-  await user.getByLabel("名称").fill(alias);
-  await user.getByRole("dialog").locator("button[type=submit]").click();
-  await user.getByText("密钥已创建").waitFor();
-  const key = await user.getByRole("dialog").locator("code").first().innerText();
-  await user.getByRole("button", { name: "我已保存" }).click();
-  await user.getByRole("row", { name: alias }).waitFor();
-
-  assert.equal((await chat(key)).status, 200, "a funded user can call the model");
-
-  await edit(user, alias, async (dialog) => {
-    assert.equal(await dialog.getByLabel("每分钟请求数").count(), 0, "rate limits are for administrators");
-    await dialog.getByLabel("花费上限（美元）").fill("2");
-    await dialog.getByLabel("有效期").selectOption("90d");
-  });
-  await user.getByRole("row", { name: alias }).getByText("$2.00").waitFor();
-
+/** Every page opens, and an administrator can change a user's key. */
+async function seePages(admin, user, key) {
   await visit(user, "user-chat-empty", "/chat");
-  await user.getByLabel("模型", { exact: true }).selectOption(model);
+  await pick(user, user, "模型", model);
   await ask(user, "你好");
-  await user.getByText(/输出 \d+ tokens/).waitFor();
+  await answers(user).waitFor();
   await ask(user, "再说一次");
-  await user
-    .getByText(/输出 \d+ tokens/)
-    .nth(1)
-    .waitFor();
-  if (shots) await user.screenshot({ path: join(shots, "user-chat.png") });
+  await answers(user).nth(1).waitFor();
+  await snap(user, "user-chat");
 
   for (const [name, path] of [
     ["user-overview", "/"],
     ["user-keys", "/keys"],
     ["user-models", "/models"],
-    ["user-usage", "/usage"],
+    ["user-logs", "/logs"],
+    ["user-ranking", "/ranking"],
+    ["user-guide", "/guide"],
     ["user-ledger", "/ledger"],
     ["user-account", "/account"],
-  ]) {
+  ])
     await visit(user, name, path);
-  }
   await user.goto(`${url}/loom/admin`);
   await user.waitForURL("**/loom/");
 
   await visit(admin, "admin-keys", "/admin/keys");
-  await admin.getByRole("searchbox").fill(alias);
-  await edit(admin, alias, async (dialog) => {
-    await dialog.locator("option:checked", { hasText: email }).waitFor({ state: "attached" });
-    await dialog.getByLabel("花费上限（美元）").fill("3");
-    await dialog.getByLabel("有效期").selectOption("30d");
-  });
-  await admin.getByRole("row", { name: alias }).getByText("$3.00").waitFor();
-  await admin.getByRole("row", { name: alias }).getByText(email).waitFor();
+  await admin.getByRole("searchbox", { name: "搜索密钥" }).fill(alias);
+  await item(admin, alias).getByText(person).waitFor();
+  await open(admin, `设置${alias}`);
+  await sheet(admin).getByText(person).waitFor();
+  await sheet(admin).getByLabel("花费上限").fill("3");
+  await pick(admin, sheet(admin), "有效期", /30 天/);
+  await save(admin);
   assert.equal((await chat(key)).status, 200, "an edited key still works");
-  await changeModel(admin);
-  await markUp(admin, user);
-  await addBackup(admin);
+  await visit(admin, "admin-overview", "/admin");
+}
 
-  await visit(admin, "admin-users", "/admin/users");
-  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
-  await useGroups(admin, user);
-  await visit(admin, "admin-users", "/admin/users");
-  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
-  await admin.getByRole("checkbox", { name: `选择 ${email}` }).check();
-  await admin.getByRole("button", { name: "给选中的 1 人充值" }).click();
-  await admin.getByLabel("每人金额（美元）").fill("2");
-  await admin.getByRole("dialog").locator("button[type=submit]").click();
-  await admin.getByText("已给 1 人充值").waitFor();
-  await changeBalance(admin, "扣减", "6.9");
-  await admin.getByRole("row", { name: email }).getByText("不足").waitFor();
-  assert.equal(await admin.getByRole("row", { name: email }).getByText("$5.00").count(), 0, "spend is deducted");
-  await changeBalance(admin, "充值", "1");
+/** The balance goes up and down, and runs out. */
+async function runOut(admin, user, key) {
+  await findUser(admin, email);
+  await admin.getByRole("checkbox", { name: `选择 ${person}` }).click();
+  await open(admin, "给选中的 1 人充值");
+  await enterAmount(sheet(admin), "自定义金额", "2");
+  await save(admin);
+  await takeBalance(admin, person, "6.9");
+  await gone(sheet(admin));
+  assert.equal(await item(admin, person).getByText("$5.00").count(), 0, "spend is deducted");
+  await open(admin, `给 ${person} 充值`);
+  await enterAmount(sheet(admin), "自定义金额", "1");
+  await save(admin);
   expectedFailure = true;
-  await admin.getByRole("row", { name: email }).getByRole("button", { name: "调整余额" }).click();
-  await admin.getByRole("group", { name: "操作" }).getByRole("button", { name: "扣减" }).click();
-  await admin.getByLabel("金额（美元）").fill("100");
-  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  await takeBalance(admin, person, "100");
   await admin.getByText("扣减金额超过了可用余额。").waitFor();
   expectedFailure = false;
-  await admin.getByRole("button", { name: "取消" }).click();
+  await sheet(admin).getByRole("button", { name: "清零", exact: true }).click();
+  await sheet(admin).getByRole("button", { name: "清零", exact: true }).click();
+  await gone(sheet(admin));
 
-  await changeBalance(admin, "清零");
   const refused = await chat(key);
   assert(refused.status >= 400, `a user without balance is refused, got ${refused.status}`);
   await visit(user, "user-overview-empty", "/");
-  await user.getByText("余额已用完").waitFor();
+  await user.getByText("你的余额用完了。").waitFor();
   await visit(user, "user-chat-refused", "/chat");
   expectedFailure = true;
   await ask(user, "你好");
@@ -598,52 +705,108 @@ try {
   expectedFailure = false;
   assert.equal(await user.getByLabel("消息").inputValue(), "你好", "a refused message is not lost");
 
-  const details = user
-    .getByRole("row", { name: alias })
-    .filter({ has: user.getByRole("cell", { name: "失败", exact: true }) })
-    .getByRole("button", { name: "详情" })
-    .first();
-  // LiteLLM writes its request log in batches, so the refusal shows up after a few seconds.
-  for (let attempt = 0; attempt < 10 && !(await details.isVisible()); attempt++) {
-    await user.waitForTimeout(attempt && 3_000);
-    await visit(user, "user-usage-failed", "/usage");
-    await user.getByRole("combobox", { name: "状态" }).selectOption("failed");
-    await user.getByRole("searchbox", { name: "密钥名称" }).fill(alias);
-    await user.waitForLoadState("networkidle");
-  }
-  await details.click();
-  await user.getByText("失败原因").waitFor();
-  if (shots) await user.screenshot({ path: join(shots, "user-request-detail.png") });
-  await user.getByRole("button", { name: "关闭" }).click();
+  const failure = user
+    .getByRole("listitem")
+    .filter({ hasText: "余额用完" })
+    .getByRole("button", { name: new RegExp(`${model}，失败，查看详情`) });
+  await waitForRequest(user, "user-logs-failed", "/logs", failure);
+  await user.getByRole("alert").filter({ hasText: "余额用完" }).waitFor();
+  await snap(user, "user-request-detail");
 
-  await user.goto(`${url}/loom/ledger`);
-  await user.getByRole("combobox", { name: "类型" }).selectOption("topup");
-  await user.getByRole("cell", { name: "清零" }).waitFor({ state: "detached" });
+  await visit(user, "user-ledger", "/ledger");
+  await pick(user, user, "类型", "充值");
+  await gone(user.getByRole("listitem").filter({ hasText: "清零" }));
   const download = user.waitForEvent("download");
   await user.getByRole("button", { name: "导出 CSV" }).click();
   const exported = await readFile(await (await download).path(), "utf8");
   assert.equal(exported.split("\r\n").length, 4, "the header and three credits are exported");
 
   for (const [name, path] of [
-    ["admin-overview", "/admin"],
     ["admin-prices", "/admin/prices"],
     ["admin-logs", "/admin/logs"],
+    ["admin-ranking", "/admin/ranking"],
     ["admin-ledger", "/admin/ledger"],
-  ]) {
+    ["admin-notices", "/admin/notices"],
+    ["admin-payments", "/admin/payments"],
+  ])
     await visit(admin, name, path);
+}
+
+try {
+  const admin = await openPage();
+  // A few failures in a minute lock the account for a while, so runs of single parts leave this out.
+  if (!process.env.LOOM_TEST_PARTS) {
+    expectedFailure = true;
+    await signIn(admin, adminUser, "wrong");
+    await admin.getByText("账号或密码不正确。").waitFor();
+    expectedFailure = false;
   }
+  await signIn(admin, adminUser, adminPassword);
+  await admin.waitForURL("**/loom/admin");
 
-  await registerWithCodes(admin);
-  await administratorsOwnUse(admin);
-
-  await visit(admin, "admin-users-after", "/admin/users");
+  await visit(admin, "admin-users", "/admin/users");
+  const create = await open(admin, "新建用户");
+  await create.getByLabel("邮箱").fill(email);
+  await enterAmount(create, "初始余额", "5");
+  const firstPassword = await create.getByLabel("初始密码").inputValue();
+  await snap(admin, "admin-create-user");
+  await create.locator("button[type=submit]").click();
+  await admin.getByText("把登录信息发给用户").waitFor();
+  await admin.getByRole("button", { name: "完成" }).click();
   await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
-  await admin.getByRole("row", { name: email }).getByRole("button", { name: "删除" }).click();
-  await admin.getByRole("dialog").getByRole("button", { name: "删除用户" }).click();
-  await admin.getByText("没有符合条件的用户。").waitFor();
+  await item(admin, email).getByText("$5.00").first().waitFor();
+
+  await manage(admin, email);
+  await sheet(admin).getByLabel("名称").fill(person);
+  await save(admin);
+  await item(admin, person).waitFor();
+  await manage(admin, person);
+  await part(admin, "限制").click();
+  await sheet(admin).getByLabel("每分钟请求数").fill("500");
+  await part(admin, "只用选中的").click();
+  await sheet(admin).getByRole("button", { name: model, exact: true }).click();
+  await save(admin);
+
+  const user = await openPage({ colorScheme: "dark" });
+  await signIn(user, email, firstPassword);
+  await user.waitForURL("**/loom/password");
+  assert.equal(await user.locator("html").getAttribute("data-theme"), "light", "the console starts in light mode");
+  await setPassword(user, firstPassword);
+  await signIn(user, email, ownPassword);
+  await user.getByRole("img", { name: "可用余额 $5.00" }).waitFor();
+
+  await visit(user, "user-keys-empty", "/keys");
+  const key = await makeKey(user, alias);
+  assert.equal((await chat(key)).status, 200, "a funded user can call the model");
+
+  await visit(user, "user-keys", "/keys");
+  await open(user, `设置${alias}`);
+  assert.equal(await sheet(user).getByLabel("每分钟请求数").count(), 0, "rate limits are for administrators");
+  await sheet(user).getByLabel("花费上限").fill("2");
+  await pick(user, sheet(user), "有效期", /90 天/);
+  await save(user);
+  await item(user, alias).getByText("上限 $2.00").waitFor();
+
+  const parts = {
+    pages: () => seePages(admin, user, key),
+    model: () => changeModel(admin),
+    markup: () => markUp(admin, user),
+    backup: () => addBackup(admin),
+    groups: () => useGroups(admin, user),
+    team: () => useTeam(admin, user),
+    news: () => publish(admin, user),
+    balance: () => runOut(admin, user, key),
+    codes: () => registerWithCodes(admin),
+    boss: () => administratorsOwnUse(admin),
+  };
+  const wanted = process.env.LOOM_TEST_PARTS?.split(",") ?? Object.keys(parts);
+  for (const name of wanted) await parts[name]();
+
+  await deleteUser(admin, email, person);
   assert((await chat(key)).status >= 400, "a deleted user's key stops working");
   expectedFailure = true; // The session went with the user.
-  await user.getByRole("button", { name: "退出登录" }).first().click();
+  await user.goto(`${url}/loom/account`);
+  await user.getByRole("button", { name: "退出登录" }).or(user.getByLabel("邮箱或管理员用户名")).first().waitFor();
 
   assert.deepEqual(problems, []);
   console.log("Both consoles passed");
