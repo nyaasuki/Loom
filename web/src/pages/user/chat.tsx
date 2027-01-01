@@ -29,8 +29,15 @@ export function Chat() {
   const [problem, setProblem] = useState<string | null>(null);
   const [running, setRunning] = useState<AbortController | null>(null);
   const live = useRef<AbortController | null>(null);
+  const [group, setGroup] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const model = models.find(({ name }) => name === chosen) ?? models[0];
+  const names = useQuery(queries.offeredGroups()).data?.items;
+  // Without a group the automatic ones answer, so a model outside them needs one.
+  const automatic = model?.offers.find((offer) => offer.automatic);
+  const choices = model?.offers.filter((offer) => offer.group !== null) ?? [];
+  const offer = choices.find((other) => other.group === group) ?? automatic ?? choices[0];
+  const asked = offer === automatic && offer?.group !== group ? null : offer?.group ?? null;
 
   useEffect(() => () => live.current?.abort(), []);
   useEffect(() => {
@@ -57,7 +64,7 @@ export function Chat() {
         ...(system.trim() ? [{ role: "system" as const, content: system.trim() }] : []),
         ...history.map(({ role, content }) => ({ role, content })),
       ];
-      for await (const { choices, usage } of actions.chat(model.name, messages, controller.signal)) {
+      for await (const { choices, usage } of actions.chat(model.name, asked, messages, controller.signal)) {
         const delta = choices[0]?.delta;
         answer = {
           ...answer,
@@ -95,9 +102,9 @@ export function Chat() {
       <Field
         label="模型"
         hint={
-          model
-            ? `输入 ${perMillion(model.input)}，输出 ${perMillion(model.output)}，每百万 tokens${
-                model.fee > 0 ? `，每次请求另加 ${money(model.fee)}` : ""
+          offer
+            ? `输入 ${perMillion(offer.input)}，输出 ${perMillion(offer.output)}，每百万 tokens${
+                offer.fee > 0 ? `，每次请求另加 ${money(offer.fee)}` : ""
               }`
             : undefined
         }
@@ -116,6 +123,26 @@ export function Chat() {
           </Select>
         )}
       </Field>
+      {choices.length > 0 ? (
+        <Field label="分组" hint="选“自动”时，失败后会换成其他自动分组，价格也可能随之变化。">
+          {(id) => (
+            <Select
+              id={id}
+              className="w-fit max-w-full min-w-60"
+              disabled={running !== null}
+              value={asked ?? ""}
+              onChange={(event) => setGroup(event.target.value)}
+            >
+              {automatic ? <option value="">自动</option> : null}
+              {choices.map(({ group: id }) => (
+                <option key={id} value={id ?? ""}>
+                  {names?.find((item) => item.id === id)?.name ?? id}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      ) : null}
       <details>
         <summary className="w-fit cursor-pointer font-medium">系统提示词（可选）</summary>
         <textarea

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useDeferredValue, useState } from "react";
-import { actions, type LedgerEntry, queries, type User } from "@/lib/data";
+import { actions, type Group, type LedgerEntry, queries, type User } from "@/lib/data";
 import { BUILT_IN_ADMIN, count, money, userLabel } from "@/lib/format";
 import { generatePassword, PASSWORD_HINT } from "@/lib/password.ts";
 import { Badge, Button, Field, Input, Notice, Page, Segmented, Select, TextField } from "@/ui/basics";
@@ -23,7 +23,7 @@ const roles: Record<string, string> = {
 };
 
 type Open =
-  | { kind: "edit" | "balance" | "password" | "delete"; user: User }
+  | { kind: "edit" | "groups" | "balance" | "password" | "delete"; user: User }
   | { kind: "create" | "threshold" | "batch" }
   | null;
 
@@ -155,6 +155,9 @@ export function Users() {
                 <Button tone="quiet" onClick={() => setOpen({ kind: "balance", user })}>
                   调整余额
                 </Button>
+                <Button tone="quiet" onClick={() => setOpen({ kind: "groups", user })}>
+                  分组权限
+                </Button>
                 <Link
                   to="/admin/ledger"
                   search={{ user: user.user_id }}
@@ -178,6 +181,7 @@ export function Users() {
         ]}
       />
       {open?.kind === "edit" ? <EditUser user={open.user} onClose={close} /> : null}
+      {open?.kind === "groups" ? <UserGroups user={open.user} onClose={close} /> : null}
       {open?.kind === "batch" ? (
         <BatchTopUp users={[...chosen.values()]} onDone={() => setChosen(new Map())} onClose={close} />
       ) : null}
@@ -405,10 +409,57 @@ function EditUser({ user, onClose }: { user: User; onClose: () => void }) {
         )}
       </Field>
       <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />
-      <ModelAccessField value={access} allowNone onChange={setAccess} />
+      <ModelAccessField value={access} all allowNone onChange={setAccess} />
       {access.kind === "none" ? (
         <Notice tone="warn">该用户仍能登录控制台，但所有密钥都会立即无法调用模型。</Notice>
       ) : null}
+    </FormDialog>
+  );
+}
+
+const exceptions = (group: Group) =>
+  [
+    ["", `跟随分组（${group.selectable ? "允许" : "不允许"}）`],
+    ["yes", "单独允许"],
+    ["no", "单独禁止"],
+  ] as const;
+
+function UserGroups({ user, onClose }: { user: User; onClose: () => void }) {
+  const [allowed, setAllowed] = useState<Readonly<Record<string, boolean>>>(user.groups);
+  const { data, error } = useQuery(queries.groups());
+  const choose = (id: string, choice: string) => {
+    const { [id]: _, ...others } = allowed;
+    setAllowed(choice ? { ...others, [id]: choice === "yes" } : others);
+  };
+  return (
+    <FormDialog
+      title={`分组权限：${nameOf(user)}`}
+      submit="保存"
+      done="分组权限已保存"
+      disabled={!data || data.items.length === 0}
+      onSubmit={() => actions.setUserGroups(user.user_id, allowed)}
+      onClose={onClose}
+    >
+      <p>禁止后，这个用户已经选了该分组的密钥也会立即跳过它。</p>
+      {error ? <Notice tone="bad">{error.message}</Notice> : null}
+      {data?.items.length === 0 ? <p className="text-muted">还没有分组，请先在“分组”页面新建。</p> : null}
+      {data?.items.map((group) => (
+        <Field key={group.id} label={group.name}>
+          {(id) => (
+            <Select
+              id={id}
+              value={group.id in allowed ? (allowed[group.id] ? "yes" : "no") : ""}
+              onChange={(event) => choose(group.id, event.target.value)}
+            >
+              {exceptions(group).map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      ))}
     </FormDialog>
   );
 }

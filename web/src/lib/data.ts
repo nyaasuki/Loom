@@ -55,9 +55,41 @@ const keySchema = z.object({
   tpm_limit: num,
   created_at: text,
   last_active: text,
+  metadata: z
+    .object({
+      loom_groups: z
+        .object({ groups: z.array(z.string()), tags: z.record(z.string(), z.array(z.string())).default({}) })
+        .nullish()
+        .catch({ groups: [], tags: {} }),
+    })
+    .nullish(),
   user: z.object({ user_email: text, user_alias: text }).nullish(),
 });
 export type Key = z.output<typeof keySchema>;
+
+/** The groups a key uses, best first. tags holds another order for the models that a tag covers. */
+export type GroupChoice = { groups: readonly string[]; tags: Readonly<Record<string, readonly string[]>> };
+
+const groupSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  note: z.string(),
+  ratio: z.number(),
+  tags: z.array(z.string()),
+  automatic: z.boolean(),
+});
+/** What a user may know about a group. Its channels are for administrators. */
+export type OfferedGroup = z.output<typeof groupSchema>;
+
+const fullGroupSchema = groupSchema.extend({
+  channels: z.array(z.string()),
+  enabled: z.boolean(),
+  selectable: z.boolean(),
+});
+export type Group = z.output<typeof fullGroupSchema>;
+
+const tagSchema = z.object({ name: z.string(), keywords: z.array(z.string()) });
+export type Tag = z.output<typeof tagSchema>;
 
 const keysSchema = z.object({ keys: z.array(keySchema), total_count: z.number().nullish() });
 
@@ -92,6 +124,7 @@ const logsSchema = z.object({
       startTime: z.string(),
       endTime: text,
       model: text,
+      model_id: text,
       model_group: text,
       user: text,
       status: text,
@@ -100,6 +133,25 @@ const logsSchema = z.object({
           user_api_key_alias: text,
           user_api_key_user_email: text,
           status: text,
+          cost_breakdown: z
+            .object({ original_cost: num, margin_percent: num, margin_fixed_amount: num })
+            .nullish()
+            .catch(null),
+          spend_logs_metadata: z
+            .object({
+              loom_charge: z
+                .object({
+                  group: z.string(),
+                  name: z.string(),
+                  ratio: z.number(),
+                  attempts: z.number(),
+                  /** Names of groups that failed before this one answered. */
+                  left: z.array(z.string()),
+                })
+                .nullish(),
+            })
+            .nullish()
+            .catch(null),
           error_information: z.object({ error_code: text, error_class: text, error_message: text }).nullish(),
         })
         .nullish(),
@@ -108,15 +160,21 @@ const logsSchema = z.object({
 });
 export type LogRow = z.output<typeof logsSchema>["data"][number];
 
-/** Prices include the administrator's markup. */
-const offeredModelSchema = z.object({
-  name: z.string(),
-  providers: z.array(z.string()),
-  mode: text,
-  max_input_tokens: num,
+/** Prices are final. Group null stands for models that are in no channel. */
+const offerSchema = z.object({
+  group: z.string().nullable(),
+  automatic: z.boolean(),
   input: num,
   output: num,
   fee: z.number(),
+});
+export type Offer = z.output<typeof offerSchema>;
+
+const offeredModelSchema = z.object({
+  name: z.string(),
+  mode: text,
+  max_input_tokens: num,
+  offers: z.array(offerSchema),
 });
 export type OfferedModel = z.output<typeof offeredModelSchema>;
 
@@ -129,6 +187,7 @@ const modelSchema = z.object({
   price_key: text,
   editable: z.boolean(),
   blocked: z.boolean(),
+  channel: text,
   api_base: text,
   own_price: z.boolean(),
   priced: z.boolean(),
@@ -138,6 +197,20 @@ const modelSchema = z.object({
   cache_write: num,
 });
 export type Model = z.output<typeof modelSchema>;
+
+const channelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  icon: z.string(),
+  provider: z.string(),
+  enabled: z.boolean(),
+  address: text,
+  key_hint: text,
+  rules: z.object({ priority: z.number(), weight: z.number(), rpm: num, tpm: num, timeout: num, cooldown: num }),
+  models: z.array(modelSchema),
+});
+export type Channel = z.output<typeof channelSchema>;
+export type ChannelForm = Pick<Channel, "name" | "icon" | "rules"> & { key?: string; address?: string };
 
 const marginSchema = z.union([
   z.number().transform((percentage) => ({ percentage, fixed_amount: 0 })),
@@ -185,6 +258,8 @@ const usersSchema = z.object({
       models: z.array(z.string()),
       rpm_limit: num,
       tpm_limit: num,
+      /** Exceptions to what each group allows by itself. */
+      groups: z.record(z.string(), z.boolean()),
     }),
   ),
 });
@@ -343,7 +418,7 @@ export const queries = {
     queryOptions({
       queryKey: ["activity", scope, dayKey(range.from), dayKey(range.to)],
       queryFn: () =>
-        request("/user/daily/activity/aggregated", activitySchema, {
+        request(scope === "mine" ? "/loom/api/me/activity" : "/user/daily/activity/aggregated", activitySchema, {
           query: {
             start_date: dayKey(range.from),
             end_date: dayKey(range.to),
@@ -351,7 +426,9 @@ export const queries = {
           },
         }),
     }),
+  /** Users get a version without channels, providers and addresses. */
   logs: (filter: {
+    scope: "mine" | "all";
     page: number;
     range: Range;
     userId?: string;
@@ -362,13 +439,13 @@ export const queries = {
     queryOptions({
       queryKey: ["logs", filter],
       queryFn: () =>
-        request("/spend/logs/v2", logsSchema, {
+        request(filter.scope === "mine" ? "/loom/api/me/logs" : "/spend/logs/v2", logsSchema, {
           query: {
             page: filter.page,
             page_size: PAGE_SIZE,
             start_date: utc(filter.range.from),
             end_date: utc(filter.range.to),
-            user_id: filter.userId,
+            user_id: filter.scope === "mine" ? undefined : filter.userId,
             model_group: filter.model,
             key_alias: filter.keyAlias,
             status_filter: filter.failed ? "failure" : undefined,
@@ -380,6 +457,24 @@ export const queries = {
       queryKey: ["offered-models"],
       queryFn: async () =>
         (await request("/loom/api/me/models", z.object({ items: z.array(offeredModelSchema) }))).items,
+    }),
+  offeredGroups: () =>
+    queryOptions({
+      queryKey: ["groups", "mine"],
+      queryFn: () =>
+        request("/loom/api/me/groups", z.object({ items: z.array(groupSchema), tags: z.array(tagSchema) })),
+    }),
+  groups: () =>
+    queryOptions({
+      queryKey: ["groups", "all"],
+      queryFn: () =>
+        request("/loom/api/admin/groups", z.object({ items: z.array(fullGroupSchema), tags: z.array(tagSchema) })),
+    }),
+  channels: () =>
+    queryOptions({
+      queryKey: ["channels"],
+      queryFn: async () =>
+        (await request("/loom/api/admin/channels", z.object({ items: z.array(channelSchema) }))).items,
     }),
   margins: () => queryOptions({ queryKey: ["margins"], queryFn: () => request(MARGINS, marginsSchema) }),
   routerSettings: () =>
@@ -441,8 +536,48 @@ export const actions = {
   logout: () => request("/session/logout", anything, { method: "POST" }),
   changePassword: (current_password: string, new_password: string) =>
     request("/user/password/change", anything, { method: "POST", body: { current_password, new_password } }),
-  createKey: (key: { key_alias: string; max_budget?: number; duration?: string; models: string[]; user_id?: string }) =>
-    request("/key/generate", z.object({ key: z.string() }), { method: "POST", body: key }),
+  createKey: ({
+    groups,
+    ...key
+  }: {
+    key_alias: string;
+    max_budget?: number;
+    duration?: string;
+    models: string[];
+    user_id?: string;
+    groups: GroupChoice | null;
+  }) =>
+    request("/key/generate", z.object({ key: z.string() }), {
+      method: "POST",
+      body: { ...key, ...(groups ? { metadata: { loom_groups: groups } } : {}) },
+    }),
+  setKeyGroups: (token: string, groups: GroupChoice | null) =>
+    request(`/loom/api/admin/keys/${encodeURIComponent(token)}/groups`, anything, { method: "PUT", body: { groups } }),
+  setUserGroups: (user_id: string, groups: Record<string, boolean>) =>
+    request("/loom/api/admin/users/groups", anything, { method: "PUT", body: { user_id, groups } }),
+  createGroup: (group: Omit<Group, "id">) =>
+    request("/loom/api/admin/groups", anything, { method: "POST", body: group }),
+  updateGroup: ({ id, ...group }: Group) =>
+    request(`/loom/api/admin/groups/${id}`, anything, { method: "PUT", body: group }),
+  deleteGroup: (id: string) => request(`/loom/api/admin/groups/${id}`, anything, { method: "DELETE" }),
+  orderGroups: (groups: readonly string[]) =>
+    request("/loom/api/admin/groups/order", anything, { method: "PUT", body: { groups } }),
+  saveTag: (tag: Tag) => request("/loom/api/admin/tags", anything, { method: "PUT", body: tag }),
+  deleteTag: (name: string) => request("/loom/api/admin/tags", anything, { method: "DELETE", query: { name } }),
+  createChannel: (channel: ChannelForm & { provider: string }) =>
+    request("/loom/api/admin/channels", anything, { method: "POST", body: channel }),
+  updateChannel: (id: string, channel: ChannelForm) =>
+    request(`/loom/api/admin/channels/${id}`, anything, { method: "PUT", body: channel }),
+  setChannelEnabled: (id: string, enabled: boolean) =>
+    request(`/loom/api/admin/channels/${id}/enabled`, anything, { method: "PUT", body: { enabled } }),
+  deleteChannel: (id: string) => request(`/loom/api/admin/channels/${id}`, anything, { method: "DELETE" }),
+  addChannelModels: (id: string, models: readonly { name: string; target: string }[]) =>
+    request(`/loom/api/admin/channels/${id}/models`, anything, { method: "POST", body: { models } }),
+  moveModel: (id: string, channel: string) =>
+    request(`/loom/api/admin/models/${encodeURIComponent(id)}/channel`, anything, {
+      method: "PUT",
+      body: { channel },
+    }),
   deleteKey: (token: string) => request("/key/delete", anything, { method: "POST", body: { keys: [token] } }),
   setKeyBlocked: (token: string, blocked: boolean) =>
     request(blocked ? "/key/block" : "/key/unblock", anything, { method: "POST", body: { key: token } }),
@@ -463,7 +598,13 @@ export const actions = {
   }) => request("/key/update", anything, { method: "POST", body: key }),
   updateOwnKey: (
     token: string,
-    change: { key_alias: string; models: string[]; max_budget: number | null; duration?: string },
+    change: {
+      key_alias: string;
+      models: string[];
+      max_budget: number | null;
+      duration?: string;
+      groups: GroupChoice | null;
+    },
   ) => request(`/loom/api/me/keys/${encodeURIComponent(token)}`, anything, { method: "PATCH", body: change }),
   updateUser: (user: {
     user_id: string;
@@ -531,11 +672,17 @@ export const actions = {
     }),
   saveRouterSettings: (router_settings: Record<string, string | number>) =>
     request("/config/update", anything, { method: "POST", body: { router_settings } }),
-  /** Charged to the signed-in user like any other request. */
-  chat: (model: string, messages: readonly ChatMessage[], signal: AbortSignal) =>
+  /** Charged to the signed-in user like any other request. Without a group, the automatic ones answer. */
+  chat: (model: string, group: string | null, messages: readonly ChatMessage[], signal: AbortSignal) =>
     stream("/v1/chat/completions", chatChunkSchema, {
       method: "POST",
-      body: { model, messages, stream: true, stream_options: { include_usage: true } },
+      body: {
+        model,
+        messages,
+        stream: true,
+        stream_options: { include_usage: true },
+        ...(group ? { metadata: { loom_groups: { groups: [group] } } } : {}),
+      },
       signal,
     }),
   refuseUnpriced: (enabled: boolean) => request(REFUSE_UNPRICED, anything, { method: "PATCH", body: { enabled } }),

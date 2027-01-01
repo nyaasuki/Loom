@@ -4,7 +4,19 @@ from typing import Annotated, Final, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from loom_server import balance, keys, pricing, redeem, registration, settings, upstream
+from loom_server import (
+    balance,
+    channels,
+    groups,
+    keys,
+    pricing,
+    redeem,
+    registration,
+    routing,
+    settings,
+    upstream,
+    usage,
+)
 from loom_server.upstream import Row, call_as, require_admin
 
 router: Final = APIRouter(prefix="/loom/api", tags=["loom"])
@@ -17,7 +29,9 @@ _USERS: Final = """
 WITH matching AS (
     SELECT u.user_id, u.user_email, u.user_alias, u.user_role, u.created_at, u.spend, u.max_budget,
            u.models, u.rpm_limit::int8 AS rpm_limit, u.tpm_limit::int8 AS tpm_limit,
-           u.max_budget - u.spend AS available
+           u.max_budget - u.spend AS available,
+           COALESCE((SELECT jsonb_object_agg(a.group_id, a.allowed) FROM loom.group_access a
+                     WHERE a.user_id = u.user_id), '{}') AS groups
     FROM "LiteLLM_UserTable" u
     WHERE ($1::text = '' OR u.user_id ILIKE '%' || $1 || '%' OR u.user_email ILIKE '%' || $1 || '%'
            OR u.user_alias ILIKE '%' || $1 || '%')
@@ -57,6 +71,20 @@ class Code(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     code: str = Field(min_length=1, max_length=100)
+
+
+class ModelChannel(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    channel: str = Field(min_length=1, max_length=100)
+
+
+class KeyGroups(BaseModel):
+    """Null returns to the groups marked as automatic."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    groups: routing.Choice | None
 
 
 class PriceSchedule(BaseModel):
@@ -107,10 +135,27 @@ async def redeem_code(caller: Caller, body: Code) -> Row:
 
 
 @router.get("/me/models")
-async def my_models(request: Request, _: Caller) -> Row:
-    """LiteLLM's list shows what a model costs the operator. Users need the price they are billed."""
-    groups: Final = (await call_as(request, "GET", "/model_group/info")).json()["data"]
-    return {"items": tuple(pricing.offered_model(group) for group in groups)}
+async def my_models(request: Request, caller: Caller) -> Row:
+    """What each group charges for a model. LiteLLM's own list shows what it costs the operator."""
+    offers: Final = (await call_as(request, "GET", "/model_group/info")).json()["data"]
+    configured: Final = tuple(map(pricing.configured_model, await upstream.deployments(request.app)))
+    plan: Final = await routing.plan()
+    return {"items": pricing.offered_models(offers, configured, plan, str(caller["user_id"]))}
+
+
+@router.get("/me/groups")
+async def my_groups(caller: Caller) -> Row:
+    return await groups.offered(str(caller["user_id"]))
+
+
+@router.get("/me/logs")
+async def my_logs(request: Request, caller: Caller, wanted: Annotated[usage.LogFilter, Query()]) -> Row:
+    return await usage.own_logs(request.app, str(caller["user_id"]), wanted)
+
+
+@router.get("/me/activity")
+async def my_activity(request: Request, caller: Caller, wanted: Annotated[usage.Span, Query()]) -> Row:
+    return await usage.own_activity(request.app, str(caller["user_id"]), wanted)
 
 
 @router.patch("/me/keys/{token}")
@@ -226,6 +271,105 @@ async def update_settings(_: Admin, change: SettingsChange) -> Row:
 @router.get("/admin/models")
 async def models(request: Request, _: Admin) -> Row:
     return {"items": await _configured_models(request)}
+
+
+@router.put("/admin/models/{model_id}/channel")
+async def move_model(request: Request, _: Admin, model_id: str, wanted: ModelChannel) -> Row:
+    model: Final = next((m for m in await _configured_models(request) if m["id"] == model_id), None)
+    if model is None or not model["editable"]:
+        raise HTTPException(404, "This model does not exist or comes from the configuration file")
+    await channels.move_model(request, model, wanted.channel)
+    return {"id": model_id}
+
+
+@router.get("/admin/channels")
+async def all_channels(request: Request, _: Admin) -> Row:
+    return {"items": await channels.listed(request, await _configured_models(request))}
+
+
+@router.post("/admin/channels")
+async def create_channel(request: Request, _: Admin, form: channels.NewChannel) -> Row:
+    return await channels.create(request, form)
+
+
+@router.put("/admin/channels/{channel_id}")
+async def update_channel(request: Request, _: Admin, channel_id: channels.ChannelId, form: channels.ChannelForm) -> Row:
+    await channels.update(request, channel_id, form, await _configured_models(request))
+    return {"id": channel_id}
+
+
+@router.put("/admin/channels/{channel_id}/enabled")
+async def switch_channel(
+    request: Request, _: Admin, channel_id: channels.ChannelId, wanted: channels.ChannelSwitch
+) -> Row:
+    await channels.switch(request, channel_id, wanted.enabled)
+    return {"id": channel_id}
+
+
+@router.delete("/admin/channels/{channel_id}")
+async def delete_channel(request: Request, _: Admin, channel_id: channels.ChannelId) -> Row:
+    await channels.delete(request, channel_id, await _configured_models(request))
+    return {"id": channel_id}
+
+
+@router.post("/admin/channels/{channel_id}/models")
+async def add_channel_models(
+    request: Request, _: Admin, channel_id: channels.ChannelId, wanted: channels.ChannelModels
+) -> Row:
+    return {"added": await channels.add_models(request, channel_id, wanted, await _configured_models(request))}
+
+
+@router.get("/admin/groups")
+async def all_groups(_: Admin) -> Row:
+    return await groups.listed()
+
+
+@router.post("/admin/groups")
+async def create_group(_: Admin, form: groups.GroupForm) -> Row:
+    await channels.check_exist(form.channels)
+    return {"id": await groups.save(form)}
+
+
+@router.put("/admin/groups/order")
+async def order_groups(_: Admin, wanted: groups.GroupOrder) -> Row:
+    await groups.reorder(wanted)
+    return {"groups": wanted.groups}
+
+
+@router.put("/admin/groups/{group_id}")
+async def update_group(_: Admin, group_id: groups.GroupId, form: groups.GroupForm) -> Row:
+    await channels.check_exist(form.channels)
+    return {"id": await groups.save(form, group_id)}
+
+
+@router.delete("/admin/groups/{group_id}")
+async def delete_group(_: Admin, group_id: groups.GroupId) -> Row:
+    await groups.delete(group_id)
+    return {"id": group_id}
+
+
+@router.put("/admin/tags")
+async def save_tag(_: Admin, tag: groups.TagForm) -> Row:
+    await groups.save_tag(tag)
+    return {"name": tag.name}
+
+
+@router.delete("/admin/tags")
+async def delete_tag(_: Admin, name: str) -> Row:
+    await groups.delete_tag(name)
+    return {"name": name}
+
+
+@router.put("/admin/keys/{token}/groups")
+async def set_key_groups(request: Request, _: Admin, token: str, wanted: KeyGroups) -> Row:
+    await keys.set_groups(request, token, wanted.groups)
+    return {"token": token}
+
+
+@router.put("/admin/users/groups")
+async def set_user_groups(operator: Admin, wanted: groups.UserAccess) -> Row:
+    await groups.set_access(wanted, operator)
+    return {"user_id": wanted.user_id}
 
 
 async def _configured_models(request: Request) -> tuple[dict[str, object], ...]:

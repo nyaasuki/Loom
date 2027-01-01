@@ -67,7 +67,7 @@ export function Routing() {
         ]}
       />
       <Notice tone="warn">
-        用户只要能调用主模型，切换时就会用到备用模型，即使你没有给他开放备用模型。费用按实际回答的模型计算。
+        用户只要能调用主模型，切换时就会用到备用模型，即使你没有给他开放备用模型。但只会用他可用的分组。费用按实际回答的模型和分组计算。
       </Notice>
       {settings.data ? <RetrySettings settings={settings.data} /> : null}
       {open?.kind === "create" ? (
@@ -222,7 +222,11 @@ function RetrySettings({ settings }: { settings: RouterSettings }) {
       >
         <Field
           label="同名模型怎么分流"
-          hint={fixed("routing_strategy") ? "在配置文件中设置。" : "给几个供应商模型设置相同的名称，请求就会分给它们。"}
+          hint={
+            fixed("routing_strategy")
+              ? "在配置文件中设置。"
+              : "用于同一个渠道里的同名模型。渠道之间先看优先级，再看权重。"
+          }
         >
           {(id) => (
             <Select

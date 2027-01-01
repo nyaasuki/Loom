@@ -1,8 +1,9 @@
 /** Spend and request views shared by both consoles. */
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useDeferredValue, useMemo, useState } from "react";
-import { type Activity, type LogRow, queries } from "@/lib/data";
+import { type Activity, type Channel, type LogRow, queries } from "@/lib/data";
 import { count, lastDays, money, type Range, userLabel, when } from "@/lib/format";
+import { useModelNames } from "./pickers";
 import { Badge, Button, Input, Notice, Section, Segmented, Select } from "@/ui/basics";
 import { Dialog } from "@/ui/dialog";
 import { SpendChart } from "@/ui/spend-chart";
@@ -86,10 +87,26 @@ function ModelSpend({ activity }: { activity: Activity | undefined }) {
 
 const failed = (row: LogRow) => (row.status ?? row.metadata?.status) === "failure";
 
+const chargeOf = (row: LogRow) => row.metadata?.spend_logs_metadata?.loom_charge;
+
 const logColumns: readonly Column<LogRow>[] = [
   { title: "时间", cell: (row) => <span className="whitespace-nowrap">{when(row.startTime)}</span> },
   { title: "模型", cell: (row) => row.model_group || row.model || "未知模型" },
   { title: "密钥", cell: (row) => row.metadata?.user_api_key_alias ?? "未命名" },
+  {
+    title: "分组",
+    cell: (row) => {
+      const charge = chargeOf(row);
+      return charge ? (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          {charge.name}（{charge.ratio} 倍）
+          {charge.left.length > 0 ? <Badge tone="warn">换过分组</Badge> : null}
+        </span>
+      ) : (
+        "无"
+      );
+    },
+  },
   { title: "状态", cell: (row) => (failed(row) ? <Badge tone="bad">失败</Badge> : <Badge tone="good">成功</Badge>) },
   { title: "输入", numeric: true, cell: (row) => count(row.prompt_tokens) },
   { title: "输出", numeric: true, cell: (row) => count(row.completion_tokens) },
@@ -107,17 +124,52 @@ const userColumn: Column<LogRow> = {
   cell: (row) => row.metadata?.user_api_key_user_email ?? (userLabel(row.user) || "未绑定"),
 };
 
-function RequestDetail({ row, onClose }: { row: LogRow; onClose: () => void }) {
+/** Only administrators see what a request cost before the markup and the group's ratio. */
+function priceParts(row: LogRow): string | null {
+  const cost = row.metadata?.cost_breakdown;
+  if (cost?.original_cost == null) return null;
+  const markup = [
+    cost.margin_percent ? ` × 供应商加价 ${Number((1 + cost.margin_percent).toFixed(4))}` : "",
+    cost.margin_fixed_amount ? ` + 每次加价 ${money(cost.margin_fixed_amount)}` : "",
+  ].join("");
+  const ratio = chargeOf(row)?.ratio ?? 1;
+  const before =
+    markup && ratio !== 1
+      ? `（官方价 ${money(cost.original_cost)}${markup}）`
+      : `官方价 ${money(cost.original_cost)}${markup}`;
+  return ratio === 1 ? before : `${before} × 分组倍率 ${ratio}`;
+}
+
+function RequestDetail({
+  row,
+  channels,
+  onClose,
+}: {
+  row: LogRow;
+  channels: readonly Channel[] | undefined;
+  onClose: () => void;
+}) {
   const failure = row.metadata?.error_information;
+  const charge = chargeOf(row);
+  const channel = channels?.find((item) => item.models.some((model) => model.id === row.model_id));
   const facts: readonly (readonly [string, string | null])[] = [
     ["请求 ID", row.request_id],
     ["时间", when(row.startTime)],
     ["用户", row.metadata?.user_api_key_user_email ?? userLabel(row.user)],
     ["密钥", row.metadata?.user_api_key_alias ?? null],
     ["模型", row.model_group],
+    ["渠道", channel?.name ?? null],
     ["供应商模型", row.model],
+    ["分组", charge ? `${charge.name}，价格 ${charge.ratio} 倍` : null],
+    [
+      "切换",
+      charge && charge.attempts > 1
+        ? `${charge.left.length > 0 ? `${charge.left.join("、")}失败后换过来，` : ""}第 ${charge.attempts} 次尝试成功`
+        : null,
+    ],
     ["Tokens", `输入 ${count(row.prompt_tokens)}，输出 ${count(row.completion_tokens)}`],
     ["花费", money(row.spend)],
+    ["计费", priceParts(row)],
   ];
   return (
     <Dialog title="请求详情" onClose={onClose}>
@@ -148,18 +200,21 @@ function RequestDetail({ row, onClose }: { row: LogRow; onClose: () => void }) {
   );
 }
 
-export function RequestLog({ userId, showUser = false }: { userId?: string; showUser?: boolean }) {
+/** Scope "mine" leaves out everything about where a request went. */
+export function RequestLog({ scope, userId }: { scope: "mine" | "all"; userId?: string }) {
+  const all = scope === "all";
   const [page, setPage] = useState(1);
   const [span, setSpan] = useState<Span>("7");
   const [status, setStatus] = useState("all");
   const [model, setModel] = useState("");
   const [alias, setAlias] = useState("");
   const [open, setOpen] = useState<LogRow | null>(null);
-  const models = useQuery(queries.offeredModels()).data ?? [];
+  const models = useModelNames(all);
+  const channels = useQuery({ ...queries.channels(), enabled: all }).data;
   const keyAlias = useDeferredValue(alias.trim());
   const range: Range = useMemo(() => lastDays(Number(span)), [span]);
   const columns = [
-    ...(showUser ? [...logColumns.slice(0, 1), userColumn, ...logColumns.slice(1)] : logColumns),
+    ...(all ? [...logColumns.slice(0, 1), userColumn, ...logColumns.slice(1)] : logColumns),
     {
       title: "操作",
       numeric: true,
@@ -184,7 +239,7 @@ export function RequestLog({ userId, showUser = false }: { userId?: string; show
         </Select>
         <Select aria-label="模型" value={model} onChange={(event) => filter(setModel, event.target.value)}>
           <option value="">全部模型</option>
-          {models.map(({ name }) => (
+          {models.map((name) => (
             <option key={name}>{name}</option>
           ))}
         </Select>
@@ -198,7 +253,7 @@ export function RequestLog({ userId, showUser = false }: { userId?: string; show
         />
       </div>
       <PagedTable
-        query={queries.logs({ page, range, userId, model, keyAlias, failed: status === "failed" })}
+        query={queries.logs({ scope, page, range, userId, model, keyAlias, failed: status === "failed" })}
         page={page}
         onPage={setPage}
         rows={(data) => data.data}
@@ -207,7 +262,7 @@ export function RequestLog({ userId, showUser = false }: { userId?: string; show
         columns={columns}
         empty="没有符合条件的请求。"
       />
-      {open ? <RequestDetail row={open} onClose={() => setOpen(null)} /> : null}
+      {open ? <RequestDetail row={open} channels={channels} onClose={() => setOpen(null)} /> : null}
     </div>
   );
 }

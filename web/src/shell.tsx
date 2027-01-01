@@ -20,6 +20,8 @@ const adminNav = [
   ["/admin/users", "用户与余额"],
   ["/admin/codes", "注册与兑换码"],
   ["/admin/keys", "密钥"],
+  ["/admin/channels", "渠道"],
+  ["/admin/groups", "分组"],
   ["/admin/models", "模型"],
   ["/admin/routing", "故障切换"],
   ["/admin/prices", "价格同步"],

@@ -7,7 +7,9 @@ Loom is a self-hosted AI gateway: our console and balance system on top of LiteL
 - Only `server/loom_server/upstream.py` may import LiteLLM internals, and only `web/src/lib/data.ts` may name its HTTP endpoints. Upgrades break there first.
 - Prefer an existing LiteLLM endpoint over a new one. Add a `/loom/api` route only for what LiteLLM does not offer.
 - Balance is LiteLLM's own user budget. Never keep a second copy of it. Changes go through `balance.change_balance` or `redeem.redeem`, which write the ledger row in the same SQL statement.
-- Show users `/loom/api/me/models`, never `/model_group/info`: LiteLLM's own list leaves out the markup they pay.
+- Show users `/loom/api/me/models`, never `/model_group/info`: LiteLLM's own list leaves out the markup and the group ratio they pay.
+- Channels are for administrators. Nothing a user can read may name a channel, provider, address or deployment: send their logs and usage through `usage.py`, and extend `privacy.py` when LiteLLM adds a route or header that tells.
+- Only `routing.py` decides which group and channel serve a request and what the group charges. Groups are checked there on every request, so a page that hides one is never the only guard.
 - `keys.change_own_key` acts with the master key for a signed-in user. Keep its field list closed, and its ownership check in place.
 - `/loom/api/registration` and `/loom/api/register` are the only routes open to visitors. Registration acts with the master key, so never pass on a field the visitor chose beyond email, password and code.
 - Loom's tables live in the `loom` Postgres schema. Change them by adding a numbered file to `server/loom_server/migrations/`, never by editing one that has shipped.

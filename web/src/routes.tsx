@@ -75,6 +75,8 @@ const adminPages = [
     component: lazy(() => import("./pages/admin/keys"), "AdminKeys"),
   }),
   createRoute({ ...page("/codes"), component: lazy(() => import("./pages/admin/codes"), "Codes") }),
+  createRoute({ ...page("/channels"), component: lazy(() => import("./pages/admin/channels"), "Channels") }),
+  createRoute({ ...page("/groups"), component: lazy(() => import("./pages/admin/groups"), "Groups") }),
   createRoute({ ...page("/models"), component: lazy(() => import("./pages/admin/models"), "AdminModels") }),
   createRoute({ ...page("/routing"), component: lazy(() => import("./pages/admin/routing"), "Routing") }),
   createRoute({ ...page("/markup"), component: lazy(() => import("./pages/admin/markup"), "MarkupPage") }),

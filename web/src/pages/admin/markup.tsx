@@ -38,7 +38,7 @@ export function MarkupPage() {
   return (
     <Page
       title="加价倍率"
-      lead="在模型价格上统一加价，用户的余额按加价后的金额扣除。供应商有单独设置时，不再叠加默认加价。"
+      lead="在模型价格上统一加价，用户的余额按加价后的金额扣除。供应商有单独设置时，不再叠加默认加价。请求走分组时，还要再乘以分组倍率。"
     >
       {failure ? <LoadError error={failure} /> : null}
       {margins.data && !editable ? <Notice tone="warn">加价写在代理的配置文件里，只能在那里修改。</Notice> : null}

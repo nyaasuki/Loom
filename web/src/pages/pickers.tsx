@@ -60,17 +60,25 @@ const kinds = [
 ] as const;
 const kindsWithNone = [...kinds, ["none", "禁止调用"]] as const;
 
+/** Users can only name models they may call. Administrators can name any. */
+export function useModelNames(all: boolean): readonly string[] {
+  const offered = useQuery({ ...queries.offeredModels(), enabled: !all }).data;
+  const every = useQuery({ ...queries.models(), enabled: all }).data;
+  return [...new Set((all ? every : offered)?.map((model) => model.name))].sort();
+}
+
 export function ModelAccessField({
   value,
+  all,
   allowNone = false,
   onChange,
 }: {
   value: ModelAccess;
+  all: boolean;
   allowNone?: boolean;
   onChange: (value: ModelAccess) => void;
 }) {
-  const available = useQuery(queries.offeredModels()).data?.map((model) => model.name) ?? [];
-  const names = [...new Set([...available, ...value.models])];
+  const names = [...new Set([...useModelNames(all), ...value.models])];
   return (
     <fieldset>
       <legend className="mb-1.5 font-medium">可用模型</legend>

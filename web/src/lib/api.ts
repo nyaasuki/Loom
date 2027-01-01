@@ -49,6 +49,12 @@ const translations: readonly (readonly [RegExp, string])[] = [
   [/^This password appears in known data breaches/, "这个密码在已知的泄露数据里出现过，请换一个。"],
   [/Current password is incorrect/i, "当前密码不正确。"],
   [/max_budget .* cannot exceed the caller's own max_budget/, "密钥的花费上限不能超过你的累计额度。"],
+  [/^No deployments available for selected model/, "所选分组现在没有可用的渠道，请稍后再试，或者换一个分组。"],
+  [/^None of your groups offers this model/, "所选分组不提供这个模型，请换一个分组。"],
+  [/^You cannot use some of these groups/, "有些分组不允许你使用，请重新选择。"],
+  [/^Another group has this name/, "已经有同名的分组，请换一个名称。"],
+  [/^LiteLLM has no provider named/, "LiteLLM 不认识这个供应商，请从列表里选择。"],
+  [/^The channel is for/, "渠道和模型的供应商不同，不能移入。"],
   [/^ExceededBudget: User/, "余额已用完，充值后才能继续。"],
 ];
 

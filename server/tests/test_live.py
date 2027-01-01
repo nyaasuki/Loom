@@ -425,7 +425,8 @@ def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) ->
         time.sleep(0.5)
         with proxy.as_key(key) as client:
             models = client.get("/loom/api/me/models").raise_for_status().json()["items"]
-        shown = next(model for model in models if model["name"] == proxy.model)
+        shown = next(model for model in models if model["name"] == proxy.model)["offers"][-1]
+        assert shown["group"] is None
         return shown, proxy.balance(user_id)["spend"] - spent
 
     try:

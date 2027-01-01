@@ -18,7 +18,7 @@ export function AdminLogs() {
           onChange={(next) => navigate({ search: next ? { user: next } : {} })}
         />
       </div>
-      <RequestLog key={user} userId={user} showUser />
+      <RequestLog key={user} scope="all" userId={user} />
     </Page>
   );
 }

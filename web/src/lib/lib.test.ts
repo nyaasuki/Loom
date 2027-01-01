@@ -4,6 +4,7 @@ import { z } from "zod";
 import { errorMessage, stream, translate } from "./api.ts";
 import { csv } from "./csv.ts";
 import { daysIn, lastDays, money, perMillion } from "./format.ts";
+import { move, sharedTags, tagOrder, without, words } from "./groups.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
 import { parseSession } from "./session.ts";
 
@@ -81,4 +82,28 @@ test("a stream survives events split across packets and reports a late failure",
     for await (const { n } of stream("/", z.object({ n: z.number() }), {})) seen.push(n);
   }, /lost/);
   assert.deepEqual(seen, [1, 2]);
+});
+
+test("a tag orders its own groups and leaves the others in the general order", () => {
+  const groups = [
+    { id: "a", tags: ["claude", "gpt"] },
+    { id: "b", tags: ["claude"] },
+    { id: "c", tags: ["claude", "gpt"] },
+    { id: "d", tags: ["gpt"] },
+  ];
+  const choice = { groups: ["a", "b", "c"], tags: { claude: ["c", "gone"] } };
+  assert.deepEqual(sharedTags(choice, groups), ["claude", "gpt"]);
+  assert.deepEqual(sharedTags({ groups: ["b", "d"], tags: {} }, groups), []);
+  assert.deepEqual(tagOrder(choice, "claude", groups), ["c", "a", "b"]);
+  assert.deepEqual(tagOrder(choice, "gpt", groups), ["a", "c"]);
+  assert.deepEqual(without({ groups: ["a", "c"], tags: { claude: ["c"], gpt: ["c", "a"] } }, "c"), {
+    groups: ["a"],
+    tags: { gpt: ["a"] },
+  });
+});
+
+test("moving and splitting lists", () => {
+  assert.deepEqual(move(["a", "b", "c"], 2, 0), ["c", "a", "b"]);
+  assert.deepEqual(move(["a", "b"], 0, -1), ["a", "b"]);
+  assert.deepEqual(words("claude， gpt、gpt,, 便宜 "), ["claude", "gpt", "便宜"]);
 });

@@ -1,25 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { actions, type Model, queries } from "@/lib/data";
+import { actions, type Channel, type Model, queries } from "@/lib/data";
 import { money, perMillion } from "@/lib/format";
-import { Badge, Button, Input, Notice, Page, Segmented, TextField } from "@/ui/basics";
-import { Dialog, FormDialog } from "@/ui/dialog";
+import { Badge, Button, Field, Input, Page, Segmented, Select, TextField } from "@/ui/basics";
+import { FormDialog } from "@/ui/dialog";
 import { LoadError, Table } from "@/ui/table";
 import { useToast } from "@/ui/toast";
+import { TestButton } from "./model-parts";
 
-type Open = { kind: "edit" | "delete"; model: Model } | { kind: "create" } | null;
+type Open = { kind: "edit" | "move" | "delete"; model: Model } | { kind: "create" } | null;
 
 export function AdminModels() {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<Open>(null);
   const { data, error } = useQuery(queries.models());
+  const channels = useQuery(queries.channels()).data ?? [];
+  const channelOf = (model: Model) => channels.find((channel) => channel.id === model.channel);
   const needle = search.trim().toLowerCase();
   const rows = data?.filter((model) => `${model.name} ${model.target ?? ""}`.toLowerCase().includes(needle));
   const close = () => setOpen(null);
   return (
     <Page
       title="模型"
-      lead="价格单位是美元每百万 tokens。没有单独设置价格的模型使用同步来的官方价格。设置了加价时，下面一行是用户实际支付的价格。"
+      lead="价格单位是美元每百万 tokens，没有单独定价的模型使用同步来的官方价格。下面一行是供应商加价后的价格，用户支付时还要乘以分组倍率。"
       actions={
         <Button tone="primary" onClick={() => setOpen({ kind: "create" })}>
           添加模型
@@ -54,6 +57,10 @@ export function AdminModels() {
                 </span>
               ),
             },
+            {
+              title: "渠道",
+              cell: (model) => channelOf(model)?.name ?? <span className="text-muted">未归入渠道</span>,
+            },
             { title: "供应商模型", cell: (model) => model.target },
             { title: "输入", numeric: true, cell: (model) => <Price model={model} cost={model.input} /> },
             { title: "输出", numeric: true, cell: (model) => <Price model={model} cost={model.output} /> },
@@ -69,6 +76,11 @@ export function AdminModels() {
                     </Button>
                     <TestButton model={model} />
                     <BlockButton model={model} />
+                    {channels.length > 0 ? (
+                      <Button tone="quiet" onClick={() => setOpen({ kind: "move", model })}>
+                        移到渠道
+                      </Button>
+                    ) : null}
                     <Button tone="quiet" onClick={() => setOpen({ kind: "delete", model })}>
                       删除
                     </Button>
@@ -85,6 +97,7 @@ export function AdminModels() {
       )}
       {open?.kind === "create" ? <CreateModel onClose={close} /> : null}
       {open?.kind === "edit" ? <EditModel model={open.model} onClose={close} /> : null}
+      {open?.kind === "move" ? <MoveModel model={open.model} channels={channels} onClose={close} /> : null}
       {open?.kind === "delete" ? (
         <FormDialog
           title={`删除模型“${open.model.name}”`}
@@ -94,7 +107,11 @@ export function AdminModels() {
           onSubmit={() => actions.deleteModel(open.model.id)}
           onClose={close}
         >
-          <p>用户会立即无法调用它，保存的供应商密钥也会一起删除。</p>
+          <p>
+            {open.model.channel
+              ? "这个渠道不再提供它，其他渠道里的同名模型不受影响。"
+              : "用户会立即无法调用它，保存的供应商密钥也会一起删除。"}
+          </p>
         </FormDialog>
       ) : null}
     </Page>
@@ -109,7 +126,7 @@ function Price({ model, cost }: { model: Model; cost: number | null }) {
       <div>{perMillion(cost)}</div>
       {marked ? (
         <div className="text-muted text-[13px]">
-          用户 {perMillion(cost * factor)}
+          加价后 {perMillion(cost * factor)}
           {fee > 0 ? ` + ${money(fee)}/次` : ""}
         </div>
       ) : null}
@@ -186,24 +203,30 @@ function EditModel({ model, onClose }: { model: Model; onClose: () => void }) {
         value={target}
         onChange={(event) => setTarget(event.target.value)}
       />
-      <TextField
-        label="供应商密钥"
-        hint="留空则继续使用已保存的密钥。"
-        type="password"
-        autoComplete="off"
-        value={apiKey}
-        onChange={(event) => setApiKey(event.target.value)}
-      />
-      <TextField
-        label="接口地址"
-        hint={
-          model.api_base ? "可以换成新地址。要恢复官方地址，请删除后重新添加模型。" : "只有自建或中转服务需要填写。"
-        }
-        type="url"
-        required={model.api_base !== null}
-        value={apiBase}
-        onChange={(event) => setApiBase(event.target.value)}
-      />
+      {model.channel ? (
+        <p className="text-muted text-[13px]">供应商密钥和接口地址由渠道提供，请在“渠道”页面修改。</p>
+      ) : (
+        <>
+          <TextField
+            label="供应商密钥"
+            hint="留空则继续使用已保存的密钥。"
+            type="password"
+            autoComplete="off"
+            value={apiKey}
+            onChange={(event) => setApiKey(event.target.value)}
+          />
+          <TextField
+            label="接口地址"
+            hint={
+              model.api_base ? "可以换成新地址。要恢复官方地址，请删除后重新添加模型。" : "只有自建或中转服务需要填写。"
+            }
+            type="url"
+            required={model.api_base !== null}
+            value={apiBase}
+            onChange={(event) => setApiBase(event.target.value)}
+          />
+        </>
+      )}
       <div>
         <p className="mb-1.5 font-medium">价格</p>
         <Segmented
@@ -226,28 +249,35 @@ function EditModel({ model, onClose }: { model: Model; onClose: () => void }) {
   );
 }
 
-function TestButton({ model }: { model: Model }) {
-  const toast = useToast();
-  const test = useMutation({
-    mutationFn: () => actions.testModel(model.id, model.target ?? model.name),
-    onSuccess: () => toast(`${model.name} 连接正常`),
-  });
+function MoveModel({ model, channels, onClose }: { model: Model; channels: readonly Channel[]; onClose: () => void }) {
+  const fitting = channels.filter((channel) => channel.provider === model.provider && channel.id !== model.channel);
+  const [channel, setChannel] = useState("");
   return (
-    <>
-      <Button tone="quiet" busy={test.isPending} onClick={() => test.mutate()}>
-        测试
-      </Button>
-      {test.error ? (
-        <Dialog title={`“${model.name}”连接失败`} onClose={test.reset}>
-          <Notice tone="bad">
-            <p className="max-h-60 overflow-y-auto break-words">{test.error.message}</p>
-          </Notice>
-          <div className="mt-5 flex justify-end">
-            <Button onClick={test.reset}>关闭</Button>
-          </div>
-        </Dialog>
-      ) : null}
-    </>
+    <FormDialog
+      title={`把“${model.name}”移到渠道`}
+      submit="移动"
+      done="模型已移到渠道"
+      disabled={fitting.length === 0}
+      onSubmit={() => actions.moveModel(model.id, channel)}
+      onClose={onClose}
+    >
+      {fitting.length > 0 ? (
+        <Field label="渠道" hint="模型自己的供应商密钥和接口地址会删除，改用渠道的，不能恢复。">
+          {(id) => (
+            <Select id={id} required value={channel} onChange={(event) => setChannel(event.target.value)}>
+              <option value="">选择渠道</option>
+              {fitting.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+      ) : (
+        <p>没有其他渠道使用供应商 {model.provider}。请先在“渠道”页面添加一个。</p>
+      )}
+    </FormDialog>
   );
 }
 
