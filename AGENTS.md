@@ -9,6 +9,7 @@ Loom is a self-hosted AI gateway: our console and balance system on top of LiteL
 - Balance is LiteLLM's own user budget. Never keep a second copy of it. Every change goes through `balance.change_balance`, which writes the ledger row in the same SQL statement.
 - Loom's tables live in the `loom` Postgres schema. Change them by adding a numbered file to `server/loom_server/migrations/`, never by editing one that has shipped.
 - LiteLLM refuses unknown routes to non-admins. User routes depend on `current_user`, admin routes on `require_admin`.
-- The interface is in Chinese. Amounts are in US dollars, prices per million tokens.
+- The interface is in Chinese and opens in light mode, whatever the system setting. Dark mode is only for users who switch to it. Amounts are in US dollars, prices per million tokens.
+- New interface work uses shadcn/ui components with our own look. The current hand-written components in `web/src/ui/` stay until the planned redesign.
 - Write commit messages as Conventional Commits.
 - After an upgrade or a change to either side, run the live tests and the browser test in `docs/development.md`.

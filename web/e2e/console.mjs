@@ -148,9 +148,10 @@ try {
   });
   await admin.getByRole("row", { name: email }).getByText("测试用户").waitFor();
 
-  const user = await openPage();
+  const user = await openPage({ colorScheme: "dark" });
   await signIn(user, email, firstPassword);
   await user.waitForURL("**/loom/password");
+  assert.equal(await user.locator("html").getAttribute("data-theme"), "light", "the console starts in light mode");
   await user.getByLabel("当前密码").fill(firstPassword);
   await user.getByLabel("新密码", { exact: true }).fill(ownPassword);
   await user.getByLabel("再次输入新密码").fill(ownPassword);
