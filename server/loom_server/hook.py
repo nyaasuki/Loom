@@ -5,11 +5,11 @@ import logging
 import os
 from typing import Final
 
-from loom_server import failures, jobs, privacy, routing
+from loom_server import failures, jobs, operations, privacy, routing
 from loom_server.console import mount_console
 from loom_server.migrate import migrate
 from loom_server.routes import router
-from loom_server.upstream import charge_by_group, proxy_app, route_by_group
+from loom_server.upstream import charge_by_group, proxy_app, refuse_used_up_teams, route_by_group
 
 _log: Final = logging.getLogger("loom")
 
@@ -25,6 +25,8 @@ async def install() -> None:
     app.include_router(router)
     mount_console(app)
     privacy.hide_sources(app)
+    operations.record(app)
     route_by_group(routing.pick, routing.permits, routing.trail, failures.kind_of, failures.tell)
     charge_by_group(routing.charge, routing.trail, routing.highest_ratio)
-    jobs.start()
+    refuse_used_up_teams()
+    jobs.start(app)

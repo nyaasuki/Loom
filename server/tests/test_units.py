@@ -91,7 +91,8 @@ PLAN = Plan(
     },
     channels={"a": Channel(1), "b": Channel(2), "c": Channel(1), "closed": Channel(1, enabled=False)},
     tags={"claude": ("claude",), "gpt": ("gpt", "o3")},
-    access={("friend", "vip"): True, ("barred", "cheap"): False},
+    access={("friend", "vip"): True, ("barred", "cheap"): False, ("barred boss", "vip"): False},
+    admins=frozenset({"boss", "barred boss"}),
 )
 DEPLOYMENTS = tuple(
     Candidate(*item) for item in {"a1": "a", "a2": "a", "b": "b", "c": "c", "x": "closed", "plain": None}.items()
@@ -123,6 +124,9 @@ def auto(user: str = "u", tried: str = "") -> Asked:
         (asked("stable", "cheap", claude=["cheap"]), "o3-mini", "c", 1.5),
         (asked("vip"), "gpt-5", "", None),
         (asked("vip", user="friend"), "gpt-5", "c", 3),
+        (asked("vip", user="boss"), "gpt-5", "c", 3),
+        (asked("vip", user="barred boss"), "gpt-5", "", None),
+        (asked("off", user="boss"), "gpt-5", "", None),
         (asked("vip", "stable", claude=["cheap"]), "claude-opus", "c", 1.5),
         (asked("off", "gone"), "gpt-5", "", None),
         (asked(), "gpt-5", "", None),

@@ -157,7 +157,7 @@ async def require_usable(code: str) -> None:
 async def redeem(user_id: str, code: str) -> Row:
     rows: Final = await upstream.query(_REDEEM, user_id, code_hash(code))
     if rows:
-        await upstream.forget_cached_user(user_id)
+        await upstream.forget_cached(user_id)
         return rows[0]
     found: Final = await _find(code)
     if found["used_by"] == user_id:

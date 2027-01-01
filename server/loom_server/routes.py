@@ -5,15 +5,25 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from loom_server import (
+    accounts,
+    announcements,
     balance,
     channels,
+    checks,
     groups,
     keys,
+    mail,
+    notices,
+    operations,
+    passwords,
+    payments,
     pricing,
     redeem,
     registration,
+    requests,
     routing,
     settings,
+    teams,
     upstream,
     usage,
 )
@@ -25,18 +35,19 @@ Page = Annotated[int, Query(ge=1)]
 PageSize = Annotated[int, Query(ge=1, le=200)]
 Admin = Annotated[str, Depends(require_admin)]
 
-_USERS: Final = """
+_USERS: Final = f"""
 WITH matching AS (
     SELECT u.user_id, u.user_email, u.user_alias, u.user_role, u.created_at, u.spend, u.max_budget,
            u.models, u.rpm_limit::int8 AS rpm_limit, u.tpm_limit::int8 AS tpm_limit,
            u.max_budget - u.spend AS available,
            COALESCE((SELECT jsonb_object_agg(a.group_id, a.allowed) FROM loom.group_access a
-                     WHERE a.user_id = u.user_id), '{}') AS groups
-    FROM "LiteLLM_UserTable" u
+                     WHERE a.user_id = u.user_id), '{{}}') AS groups,
+           {balance.full_of(balance.USERS)} AS "full", p.low_balance_threshold::float8 AS low_balance_threshold
+    FROM "LiteLLM_UserTable" u LEFT JOIN loom.user_setting p ON p.user_id = u.user_id
     WHERE ($1::text = '' OR u.user_id ILIKE '%' || $1 || '%' OR u.user_email ILIKE '%' || $1 || '%'
            OR u.user_alias ILIKE '%' || $1 || '%')
       AND ($2::text = 'all' OR ($2 = 'unlimited' AND u.max_budget IS NULL)
-           OR ($2 = 'low' AND u.max_budget - u.spend < ($3::text)::float8))
+           OR ($2 = 'low' AND u.max_budget - u.spend < COALESCE(p.low_balance_threshold, ($3::text)::numeric)::float8))
 )
 SELECT m.*, count(*) OVER ()::int AS total,
        (SELECT count(*)::int FROM "LiteLLM_VerificationToken" k
@@ -49,14 +60,17 @@ LIMIT $4::int OFFSET $5::int
 _TOTALS: Final = """
 SELECT count(*)::int AS users,
        count(*) FILTER (WHERE max_budget IS NULL)::int AS unlimited_users,
-       count(*) FILTER (WHERE max_budget - spend < ($1::text)::float8)::int AS low_balance_users,
+       count(*) FILTER (
+           WHERE max_budget - spend < COALESCE(low_balance_threshold, ($1::text)::numeric)::float8
+       )::int AS low_balance_users,
        COALESCE(sum(GREATEST(max_budget - spend, 0)), 0)::float8 AS available,
        COALESCE(sum(spend), 0)::float8 AS spend
-FROM "LiteLLM_UserTable"
+FROM "LiteLLM_UserTable" LEFT JOIN loom.user_setting USING (user_id)
 """
 
 _OWNERLESS_KEYS: Final = """
-SELECT count(*)::int AS keys FROM "LiteLLM_VerificationToken" WHERE user_id IS NULL AND blocked IS NOT TRUE
+SELECT count(*)::int AS keys FROM "LiteLLM_VerificationToken"
+WHERE user_id IS NULL AND team_id IS NULL AND blocked IS NOT TRUE
 """
 
 
@@ -65,6 +79,14 @@ class SettingsChange(BaseModel):
 
     low_balance_threshold: float | None = Field(default=None, ge=0, le=1_000_000)
     registration: settings.Registration | None = None
+    site_url: settings.Url | None = None
+    verify_email: bool | None = None
+    notify_users: bool | None = None
+    notify_emails: tuple[settings.Email, ...] | None = Field(default=None, max_length=20)
+    webhook_url: settings.Url | None = None
+    webhook_format: settings.WebhookFormat | None = None
+    guide: str | None = Field(default=None, max_length=50_000)
+    model_check_hours: int | None = Field(default=None, ge=0, le=720)
 
 
 class Code(BaseModel):
@@ -102,17 +124,40 @@ Caller = Annotated[Row, Depends(current_user)]
 
 
 @router.get("/me")
-async def me(caller: Caller) -> Row:
+async def me(request: Request, caller: Caller) -> Row:
     user_id: Final = str(caller["user_id"])
+    await accounts.note_session(request)
     return {
         "user_id": user_id,
         "email": caller["user_email"],
         "alias": caller["user_alias"],
         "role": caller["user_role"],
         "models": caller["models"],
-        "low_balance_threshold": (await settings.read_settings()).low_balance_threshold,
+        **await accounts.reminder(user_id),
         "balance": asdict(await balance.read_balance(user_id)),
     }
+
+
+@router.patch("/me")
+async def change_me(request: Request, caller: Caller, change: accounts.OwnSettings) -> Row:
+    await accounts.change_own(request, str(caller["user_id"]), change)
+    return {"user_id": caller["user_id"]}
+
+
+@router.get("/me/sessions")
+async def my_sessions(request: Request, caller: Caller) -> Row:
+    return await accounts.sessions(request, str(caller["user_id"]))
+
+
+@router.delete("/me/sessions")
+async def end_my_other_sessions(request: Request, caller: Caller) -> Row:
+    return {"ended": await accounts.end_other_sessions(request, str(caller["user_id"]))}
+
+
+@router.delete("/me/sessions/{session}")
+async def end_my_session(caller: Caller, session: str) -> Row:
+    await accounts.end_session(str(caller["user_id"]), session)
+    return {"ended": 1}
 
 
 @router.get("/me/ledger")
@@ -134,6 +179,21 @@ async def redeem_code(caller: Caller, body: Code) -> Row:
     return {"amount": entry["amount"], "balance_after": entry["balance_after"]}
 
 
+@router.get("/me/payments")
+async def my_payments(caller: Caller, page: Page = 1, page_size: PageSize = 20) -> Row:
+    return await payments.listed(str(caller["user_id"]), None, page, page_size)
+
+
+@router.post("/me/payments")
+async def start_payment(caller: Caller, wanted: payments.TopUp) -> Row:
+    return await payments.start(caller, wanted)
+
+
+@router.post("/me/payments/{payment}/refresh")
+async def refresh_my_payment(caller: Caller, payment: str) -> Row:
+    return await payments.refresh(payment, str(caller["user_id"]))
+
+
 @router.get("/me/models")
 async def my_models(request: Request, caller: Caller) -> Row:
     """What each group charges for a model. LiteLLM's own list shows what it costs the operator."""
@@ -153,6 +213,49 @@ async def my_logs(request: Request, caller: Caller, wanted: Annotated[usage.LogF
     return await usage.own_logs(request.app, str(caller["user_id"]), wanted)
 
 
+@router.get("/me/requests")
+async def my_requests(caller: Caller, wanted: Annotated[requests.OwnPage, Query()]) -> Row:
+    return await requests.listed(wanted, wanted.scope(str(caller["user_id"])), view="user")
+
+
+@router.get("/me/requests/latest")
+async def my_latest_requests(caller: Caller, wanted: Annotated[requests.Newer, Query()]) -> Row:
+    return await requests.latest(wanted, requests.Scope(person=str(caller["user_id"])), view="user")
+
+
+@router.get("/me/requests/over-time")
+async def my_requests_over_time(caller: Caller, wanted: Annotated[requests.OwnParts, Query()]) -> Row:
+    return await requests.over_time(wanted, wanted.scope(str(caller["user_id"])))
+
+
+@router.get("/me/requests/ranking")
+async def my_ranking(caller: Caller, wanted: Annotated[requests.OwnRanking, Query()]) -> Row:
+    return await requests.ranking(wanted, wanted.scope(str(caller["user_id"])))
+
+
+@router.get("/me/announcements")
+async def my_announcements(caller: Caller) -> Row:
+    return await announcements.current(str(caller["user_id"]))
+
+
+@router.post("/me/announcements/seen")
+async def see_announcements(caller: Caller) -> Row:
+    await announcements.mark_seen(str(caller["user_id"]))
+    return {"seen": True}
+
+
+@router.get("/me/guide")
+async def guide(_: Caller) -> Row:
+    """base_url is null until an administrator enters the site's address. The page then uses its own."""
+    current: Final = await settings.read_settings()
+    return {"base_url": current.site_url.rstrip("/") or None, "text": current.guide}
+
+
+@router.get("/me/requests/by-group")
+async def my_requests_by_group(caller: Caller, key: str | None = None) -> Row:
+    return await requests.by_group(str(caller["user_id"]), key)
+
+
 @router.get("/me/activity")
 async def my_activity(request: Request, caller: Caller, wanted: Annotated[usage.Span, Query()]) -> Row:
     return await usage.own_activity(request.app, str(caller["user_id"]), wanted)
@@ -164,9 +267,130 @@ async def change_my_key(request: Request, caller: Caller, token: str, change: ke
     return {"token": token}
 
 
+@router.get("/me/teams")
+async def my_teams(caller: Caller) -> Row:
+    return await teams.mine(str(caller["user_id"]))
+
+
+async def _seat(request: Request, caller: Caller, team_id: str) -> teams.Seat:
+    return await teams.seat(request, caller, team_id)
+
+
+async def _seat_to_change(request: Request, caller: Caller, team_id: str) -> teams.Seat:
+    return await teams.seat_to_change(request, caller, team_id)
+
+
+Seat = Annotated[teams.Seat, Depends(_seat)]
+SeatToChange = Annotated[teams.Seat, Depends(_seat_to_change)]
+
+
+@router.get("/teams/{team_id}")
+async def team(seat: Seat) -> Row:
+    return await teams.shown(seat)
+
+
+@router.post("/teams/{team_id}/members")
+async def add_team_member(seat: SeatToChange, member: teams.NewMember) -> Row:
+    return await teams.add_member(seat, member)
+
+
+@router.put("/teams/{team_id}/members/{user_id}")
+async def set_team_role(seat: SeatToChange, user_id: str, wanted: teams.RoleChange) -> Row:
+    await teams.set_role(seat, user_id, wanted)
+    return {"user_id": user_id}
+
+
+@router.delete("/teams/{team_id}/members/{user_id}")
+async def remove_team_member(request: Request, seat: SeatToChange, user_id: str) -> Row:
+    await teams.remove_member(request.app, seat, user_id)
+    return {"user_id": user_id}
+
+
+@router.get("/teams/{team_id}/keys")
+async def team_keys(seat: Seat) -> Row:
+    return await teams.team_keys(seat)
+
+
+@router.post("/teams/{team_id}/keys")
+async def create_team_key(request: Request, seat: SeatToChange, form: teams.NewKey) -> Row:
+    return await teams.create_key(request, seat, form)
+
+
+@router.patch("/teams/{team_id}/keys/{token}")
+async def change_team_key(request: Request, seat: SeatToChange, token: str, change: keys.KeyChange) -> Row:
+    await teams.change_key(request, seat, token, change)
+    return {"token": token}
+
+
+@router.delete("/teams/{team_id}/keys/{token}")
+async def delete_team_key(request: Request, seat: SeatToChange, token: str) -> Row:
+    await teams.delete_key(request.app, seat, token)
+    return {"token": token}
+
+
+@router.get("/teams/{team_id}/ledger")
+async def team_ledger(seat: Seat, page: Page = 1, page_size: PageSize = 20) -> Row:
+    return _without_operator(await balance.team_ledger(seat.team_id, page, page_size))
+
+
+@router.get("/teams/{team_id}/requests")
+async def team_requests(seat: Seat, wanted: Annotated[requests.WantedPage, Query()]) -> Row:
+    return await requests.listed(wanted, seat.scope(), view="team")
+
+
+@router.get("/teams/{team_id}/requests/latest")
+async def latest_team_requests(seat: Seat, wanted: Annotated[requests.Newer, Query()]) -> Row:
+    return await requests.latest(wanted, seat.scope(), view="team")
+
+
+@router.get("/teams/{team_id}/requests/over-time")
+async def team_requests_over_time(seat: Seat, wanted: Annotated[requests.WantedParts, Query()]) -> Row:
+    return await requests.over_time(wanted, seat.scope())
+
+
+@router.get("/teams/{team_id}/requests/ranking")
+async def team_ranking(seat: Seat, wanted: Annotated[requests.TeamRanking, Query()]) -> Row:
+    return await requests.ranking(wanted, seat.scope())
+
+
 @router.get("/registration")
 async def registration_mode() -> Row:
     return {"mode": (await settings.read_settings()).registration}
+
+
+@router.get("/features")
+async def features() -> Row:
+    """What the sign-in pages should offer. Open to visitors."""
+    return {
+        "registration": (await settings.read_settings()).registration,
+        "email_code": await registration.must_verify_email(),
+        "password_reset": await mail.ready(),
+        "payments": await payments.offered(),
+    }
+
+
+@router.post("/register/email-code")
+async def send_email_code(request: Request, asked: registration.CodeRequest) -> Row:
+    await registration.send_email_code(request, asked)
+    return {"sent": True}
+
+
+@router.post("/password/forgot")
+async def forgot_password(request: Request, asked: passwords.Forgotten) -> Row:
+    await passwords.forgot(request, asked)
+    return {"sent": True}
+
+
+@router.post("/password/reset")
+async def reset_password(wanted: passwords.NewPassword) -> Row:
+    await passwords.reset(wanted)
+    return {"changed": True}
+
+
+@router.post("/payments/stripe", include_in_schema=False)
+async def stripe_webhook(request: Request, stripe_signature: Annotated[str, Header()] = "") -> Row:
+    await payments.receive(await request.body(), stripe_signature)
+    return {"received": True}
 
 
 @router.post("/register")
@@ -195,6 +419,69 @@ async def overview(request: Request, _: Admin) -> Row:
             "unpriced_models": sorted({str(model["name"]) for model in models if not model["priced"]}),
         },
     }
+
+
+@router.get("/admin/requests")
+async def all_requests(_: Admin, wanted: Annotated[requests.AdminPage, Query()]) -> Row:
+    return await requests.listed(wanted, wanted.scope(), view="admin")
+
+
+@router.get("/admin/requests/latest")
+async def all_latest_requests(_: Admin, wanted: Annotated[requests.Newer, Query()]) -> Row:
+    return await requests.latest(wanted, requests.Scope(), view="admin")
+
+
+@router.get("/admin/requests/over-time")
+async def all_requests_over_time(_: Admin, wanted: Annotated[requests.AdminParts, Query()]) -> Row:
+    return await requests.over_time(wanted, wanted.scope())
+
+
+@router.get("/admin/requests/ranking")
+async def ranking(_: Admin, wanted: Annotated[requests.AdminRanking, Query()]) -> Row:
+    return await requests.ranking(wanted, wanted.scope())
+
+
+@router.get("/admin/announcements")
+async def all_announcements(_: Admin, page: Page = 1, page_size: PageSize = 20) -> Row:
+    return await announcements.listed(page, page_size)
+
+
+@router.post("/admin/announcements")
+async def announce(operator: Admin, wanted: announcements.Announcement) -> Row:
+    return await announcements.add(wanted, operator)
+
+
+@router.put("/admin/announcements/{announcement_id}")
+async def change_announcement(_: Admin, announcement_id: int, wanted: announcements.Announcement) -> Row:
+    return await announcements.change(announcement_id, wanted)
+
+
+@router.delete("/admin/announcements/{announcement_id}")
+async def delete_announcement(_: Admin, announcement_id: int) -> Row:
+    return await announcements.delete(announcement_id)
+
+
+@router.get("/admin/operations")
+async def all_operations(
+    _: Admin,
+    operator_id: str | None = None,
+    target: str | None = None,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
+    page: Page = 1,
+    page_size: PageSize = 50,
+) -> Row:
+    return await operations.listed(operator_id, target, since, until, page, page_size)
+
+
+@router.get("/admin/requests/by-group")
+async def all_requests_by_group(_: Admin, key: str | None = None) -> Row:
+    return await requests.by_group(key=key)
+
+
+@router.get("/admin/traffic")
+async def traffic(_: Admin, since: AwareDatetime, limit: Annotated[int, Query(ge=1, le=10_000)] = 2_000) -> Row:
+    return await requests.traffic(since, limit)
 
 
 @router.get("/admin/users")
@@ -238,6 +525,38 @@ async def ledger(
     return await balance.ledger(wanted, page, page_size)
 
 
+@router.get("/admin/teams")
+async def all_teams(_: Admin, search: str = "", page: Page = 1, page_size: PageSize = 20) -> Row:
+    return await teams.listed(search, page, page_size)
+
+
+@router.post("/admin/teams")
+async def create_team(request: Request, _: Admin, form: teams.NewTeam) -> Row:
+    return {"id": await teams.create(request.app, form)}
+
+
+@router.patch("/admin/teams/{team_id}")
+async def change_team(request: Request, _: Admin, team_id: str, change: teams.TeamChange) -> Row:
+    await teams.update(request.app, team_id, change)
+    return {"id": team_id}
+
+
+@router.delete("/admin/teams/{team_id}")
+async def delete_team(request: Request, _: Admin, team_id: str) -> Row:
+    await teams.delete(request.app, team_id)
+    return {"id": team_id}
+
+
+@router.post("/admin/teams/{team_id}/balance")
+async def change_team_balance(
+    operator: Admin,
+    team_id: str,
+    change: balance.Change,
+    idempotency_key: Annotated[str, Header(min_length=8, max_length=200)],
+) -> Row:
+    return await teams.change_balance(team_id, change, operator, idempotency_key)
+
+
 @router.get("/admin/codes/batches")
 async def code_batches(_: Admin, page: Page = 1, page_size: PageSize = 20) -> Row:
     return await redeem.batches(page, page_size)
@@ -260,6 +579,78 @@ async def disable_codes(_: Admin, wanted: redeem.Disabled) -> Row:
     return await redeem.disable(wanted)
 
 
+@router.get("/admin/settings")
+async def read_settings(_: Admin) -> Row:
+    return (await settings.read_settings()).model_dump(exclude={"price_sync_started"})
+
+
+@router.get("/admin/mail")
+async def mail_server(_: Admin) -> Row:
+    return await mail.shown()
+
+
+@router.put("/admin/mail")
+async def set_mail_server(_: Admin, form: mail.MailForm) -> Row:
+    await mail.save(form)
+    return await mail.shown()
+
+
+@router.delete("/admin/mail")
+async def remove_mail_server(_: Admin) -> Row:
+    await mail.forget()
+    return {"configured": False}
+
+
+@router.post("/admin/mail/test")
+async def test_mail_server(_: Admin, wanted: mail.MailTest) -> Row:
+    await mail.send(wanted.to, "测试邮件", "收到这封邮件，说明发信邮箱已经设置好了。\n")
+    return {"sent": True}
+
+
+@router.get("/admin/stripe")
+async def stripe_account(_: Admin) -> Row:
+    return await payments.shown()
+
+
+@router.put("/admin/stripe")
+async def set_stripe_account(_: Admin, form: payments.AccountForm) -> Row:
+    await payments.save(form)
+    return await payments.shown()
+
+
+@router.delete("/admin/stripe")
+async def remove_stripe_account(_: Admin) -> Row:
+    await payments.forget()
+    return await payments.shown()
+
+
+@router.post("/admin/stripe/test")
+async def test_stripe_account(_: Admin) -> Row:
+    return await payments.check_key()
+
+
+@router.get("/admin/payments")
+async def all_payments(
+    _: Admin,
+    user_id: str | None = None,
+    status: payments.Status | None = None,
+    page: Page = 1,
+    page_size: PageSize = 20,
+) -> Row:
+    return await payments.listed(user_id, status, page, page_size)
+
+
+@router.post("/admin/payments/{payment}/refresh")
+async def refresh_payment(_: Admin, payment: str) -> Row:
+    return await payments.refresh(payment)
+
+
+@router.post("/admin/webhook/test")
+async def test_webhook(_: Admin) -> Row:
+    await notices.test_webhook()
+    return {"sent": True}
+
+
 @router.put("/admin/settings")
 async def update_settings(_: Admin, change: SettingsChange) -> Row:
     changed: Final = change.model_dump(exclude_none=True)
@@ -271,6 +662,16 @@ async def update_settings(_: Admin, change: SettingsChange) -> Row:
 @router.get("/admin/models")
 async def models(request: Request, _: Admin) -> Row:
     return {"items": await _configured_models(request)}
+
+
+@router.get("/admin/models/health")
+async def model_health(_: Admin, days: Annotated[int, Query(ge=1, le=30)] = 7) -> Row:
+    return {**await checks.history(days), "every_hours": (await settings.read_settings()).model_check_hours}
+
+
+@router.post("/admin/models/{model_id}/check")
+async def check_model(request: Request, _: Admin, model_id: str) -> Row:
+    return await checks.check(request.app, model_id)
 
 
 @router.put("/admin/models/{model_id}/channel")
@@ -360,10 +761,22 @@ async def delete_tag(_: Admin, name: str) -> Row:
     return {"name": name}
 
 
+@router.post("/admin/session/uncap")
+async def uncap_session(request: Request, _: Admin) -> Row:
+    await keys.lift_session_cap(request)
+    return {"capped": False}
+
+
 @router.put("/admin/keys/{token}/groups")
 async def set_key_groups(request: Request, _: Admin, token: str, wanted: KeyGroups) -> Row:
     await keys.set_groups(request, token, wanted.groups)
     return {"token": token}
+
+
+@router.put("/admin/users/low-balance")
+async def set_user_threshold(_: Admin, wanted: accounts.UserThreshold) -> Row:
+    await accounts.set_threshold(wanted.user_id, wanted.low_balance_threshold)
+    return {"user_id": wanted.user_id}
 
 
 @router.put("/admin/users/groups")

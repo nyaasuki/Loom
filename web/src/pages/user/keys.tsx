@@ -10,11 +10,11 @@ export function UserKeys() {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Key | null>(null);
   const [editing, setEditing] = useState<Key | null>(null);
-  const userId = currentSession()?.userId;
+  const session = currentSession();
   return (
     <Page
       title="我的密钥"
-      lead="应用使用密钥调用模型，所有密钥共用你的余额。"
+      lead={`应用使用密钥调用模型，${session?.isAdmin ? "花费记在你自己名下" : "所有密钥共用你的余额"}。`}
       actions={
         <Button tone="primary" onClick={() => setCreating(true)}>
           创建密钥
@@ -22,7 +22,7 @@ export function UserKeys() {
       }
     >
       <PagedTable
-        query={queries.keys({ page, userId })}
+        query={queries.keys({ page, userId: session?.userId })}
         page={page}
         onPage={setPage}
         rows={(data) => data.keys}

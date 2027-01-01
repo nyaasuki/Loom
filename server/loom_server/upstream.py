@@ -1,6 +1,7 @@
 """The only module that imports LiteLLM internals. When an upstream upgrade breaks Loom, fix it here."""
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
@@ -48,6 +49,32 @@ async def query(sql: str, *args: object) -> Sequence[Row]:
     return await proxy_server.prisma_client.db.query_raw(sql, *args)
 
 
+def parsed(value: object) -> object:
+    """JSON columns arrive as text or already read, depending on LiteLLM's database driver."""
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def encrypted(secret: str) -> str:
+    from litellm.proxy.common_utils.encrypt_decrypt_utils import encrypt_value_helper
+
+    return encrypt_value_helper(secret)
+
+
+def decrypted(stored: str) -> str:
+    from litellm.proxy.common_utils.encrypt_decrypt_utils import decrypt_value_helper
+
+    secret: Final = decrypt_value_helper(stored, key="loom")
+    if secret is None:
+        raise HTTPException(500, "A stored secret cannot be read. LITELLM_SALT_KEY may have changed.")
+    return secret
+
+
+def page_of(rows: Sequence[Row]) -> Row:
+    """For queries that count all matches in a column named total."""
+    items: Final = [{name: value for name, value in row.items() if name != "total"} for row in rows]
+    return {"total": rows[0]["total"] if rows else 0, "items": items}
+
+
 async def live_spend(user_id: str, recorded: float, granted: float | None) -> float:
     """Spend as the budget check sees it, which runs ahead of the batched writes to the user row."""
     from litellm.proxy.proxy_server import get_current_spend
@@ -56,11 +83,23 @@ async def live_spend(user_id: str, recorded: float, granted: float | None) -> fl
     return await get_current_spend(counter_key=user_counter(user_id), fallback_spend=recorded, max_budget=granted)
 
 
-async def forget_cached_user(user_id: str) -> None:
+async def live_team_spend(team_id: str, recorded: float, granted: float | None) -> float:
+    from litellm.proxy.proxy_server import get_current_spend
+    from litellm.redis.stores.spend_counters import team_counter
+
+    return await get_current_spend(counter_key=team_counter(team_id), fallback_spend=recorded, max_budget=granted)
+
+
+async def forget_cached_team(team_id: str) -> None:
+    await forget_cached(f"team_id:{team_id}")
+
+
+async def forget_cached(key: str) -> None:
+    """Makes every worker read this user id or stored token from the database again."""
     from litellm.proxy.common_utils.cache_invalidation_pubsub import evict_and_broadcast
     from litellm.proxy.proxy_server import user_api_key_cache
 
-    await evict_and_broadcast(cache_keys=(user_id,), user_api_key_cache=user_api_key_cache)
+    await evict_and_broadcast(cache_keys=(key,), user_api_key_cache=user_api_key_cache)
 
 
 def team_keys_use_balance() -> bool:
@@ -112,11 +151,15 @@ class Candidate:
 
 @dataclass(frozen=True, slots=True)
 class Asked:
-    """Who asks. choices holds what the key says about its groups, and tried what failed for this request."""
+    """Who asks. choices holds what the key says about its groups, and tried what failed for this request.
+
+    member is who made a team's key. LiteLLM knows no user for such a key, or it would charge that user's balance too.
+    """
 
     users: tuple[str, ...] = ()
     choices: tuple[object, ...] = ()
     tried: frozenset[str] = frozenset()
+    member: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +190,7 @@ class Served:
 
 @dataclass(frozen=True, slots=True)
 class Step:
-    """One stop on a request's way. group is null outside any channel. deployment is for administrators."""
+    """One stop on a request's way. group is null outside any channel. Deployment and channel are for administrators."""
 
     model: str
     group: str | None
@@ -157,6 +200,7 @@ class Step:
     kind: str | None = None
     code: int | None = None
     seconds: float | None = None
+    channel: str | None = None
 
 
 @dataclass(slots=True)
@@ -171,21 +215,31 @@ class _Progress:
 _progress: Final[WeakKeyDictionary[object, _Progress]] = WeakKeyDictionary()
 
 KEY_GROUPS: Final = "loom_groups"
-_CONSOLE_TEAM: Final = "litellm-dashboard"
+KEY_MEMBER: Final = "loom_member"
+CONSOLE_TEAM: Final = "litellm-dashboard"
 # LiteLLM saves what this part of the metadata holds with the request.
 LOG_NOTES: Final = "spend_logs_metadata"
 CHARGED: Final = "loom_charge"
 TRAIL: Final = "loom_trail"
+MEMBER: Final = "loom_member"
 
 
 def _asked(request: Row) -> Asked:
     # LiteLLM keeps the caller in one of two places, and the other can hold what the caller wrote themselves.
     # Every user and choice named in either must agree, so a made-up one can only narrow access.
     places: Final = _places(request)
-    keys: Final = (place.get("user_api_key_metadata") for place in places)
+    keys: Final = tuple(place.get("user_api_key_metadata") for place in places)
     failed: Final = (attempt for place in places for attempt in place.get("previous_models") or ())
     return Asked(
-        users=tuple(str(user) for place in places if (user := place.get("user_api_key_user_id"))),
+        users=tuple(
+            str(user)
+            for user in (
+                *(place.get("user_api_key_user_id") for place in places),
+                *(key.get(KEY_MEMBER) for key in keys if isinstance(key, Mapping)),
+            )
+            if user
+        ),
+        member=next((str(key[KEY_MEMBER]) for key in keys if isinstance(key, Mapping) and key.get(KEY_MEMBER)), None),
         choices=(
             *(key[KEY_GROUPS] for key in keys if isinstance(key, Mapping) and KEY_GROUPS in key),
             # Console sessions have no settings of their own, so the page names the group with each request.
@@ -202,7 +256,7 @@ def _asked(request: Row) -> Asked:
 
 
 def _is_console(place: Row) -> bool:
-    return place.get("user_api_key_team_id") == _CONSOLE_TEAM
+    return place.get("user_api_key_team_id") == CONSOLE_TEAM
 
 
 def _places(request: Row) -> tuple[Row, ...]:
@@ -262,10 +316,9 @@ def route_by_group(
                     seconds,
                 ),
             )
-            steps: Final = trail(
-                _asked(request_data), progress.attempts, served.model, _channels_offering(served.model), None
-            )
-            _note((*_places(request_data), *_places(log.litellm_params or {})), {TRAIL: [asdict(s) for s in steps]})
+            asked: Final = _asked(request_data)
+            steps: Final = trail(asked, progress.attempts, served.model, _channels_offering(served.model), None)
+            _note((*_places(request_data), *_places(log.litellm_params or {})), _way(asked, steps))
 
         async def async_post_call_failure_hook(  # type: ignore[override]
             self, request_data, original_exception, user_api_key_dict, traceback_str=None
@@ -275,8 +328,9 @@ def route_by_group(
             model: Final = str(request_data.get("model"))
             if known is None:
                 # Nothing was tried. Every group was paused, at its limit, or out of the caller's reach.
-                steps = trail(_asked(request_data), (), model, _channels_offering(model), None)
-                _note(_places(request_data), {TRAIL: [asdict(step) for step in steps]})
+                asked: Final = _asked(request_data)
+                steps = trail(asked, (), model, _channels_offering(model), None)
+                _note(_places(request_data), _way(asked, steps))
             else:
                 steps = tuple(Step(**step) for step in known)
             if not _is_admin(user_api_key_dict):
@@ -287,6 +341,10 @@ def route_by_group(
 
 def _offered_name(deployments: Sequence[Row], model: str) -> str:
     return str(deployments[0].get("model_name") or model) if deployments else model
+
+
+def _way(asked: Asked, steps: Sequence[Step]) -> Row:
+    return {TRAIL: [asdict(step) for step in steps], **({MEMBER: asked.member} if asked.member else {})}
 
 
 def _note(places: Sequence[Row], notes: Row) -> None:
@@ -346,7 +404,7 @@ def charge_by_group(
         charged: Final = charge(asked, served.model, served.channel)
         _note(
             _places(params),
-            {TRAIL: [asdict(step) for step in steps], **({CHARGED: asdict(charged)} if charged else {})},
+            {**_way(asked, steps), **({CHARGED: asdict(charged)} if charged else {})},
         )
         if charged is None:
             return cost
@@ -366,6 +424,22 @@ def charge_by_group(
     Logging.response_cost_calculator = response_cost_calculator
     Logging._response_cost_calculator = response_cost_calculator
     budget_reservation.key_customer_cost_margin = key_customer_cost_margin
+
+
+def refuse_used_up_teams() -> None:
+    """LiteLLM refuses a team only once it spent more than its budget, so one without any money could still start.
+
+    Users and keys are refused when they spent exactly their budget. This makes teams the same.
+    """
+    from litellm.proxy.auth import auth_checks
+
+    decide: Final = auth_checks._native_budget_decision
+
+    def native_budget_decision(check: Row):
+        used_up: Final = check["check"] == "team_max" and check["spend"] == check["max_budget"]
+        return decide({**check, "spend": check["spend"] + 1e-9} if used_up else check)
+
+    auth_checks._native_budget_decision = native_budget_decision
 
 
 def cost_map() -> CostMap | None:
@@ -438,6 +512,23 @@ async def deployments(app: FastAPI) -> Sequence[Row]:
     return (await _call_as_proxy(app, "GET", "/v1/model/info")).json()["data"]
 
 
+async def check_model(app: FastAPI, model_id: str) -> str | None:
+    """Sends the model a small request. Returns the provider's error, or None when it answered."""
+    try:
+        result: Final = (await _call_as_proxy(app, "GET", "/health", params={"model_id": model_id})).json()
+    except HTTPException as refused:
+        # LiteLLM answers 503 when the model failed, with the same body.
+        if refused.status_code != 503 or not isinstance(refused.detail, dict):
+            raise
+        endpoints: Final = refused.detail.get("unhealthy_endpoints") or ({},)
+        return str(endpoints[0].get("error") or "The model did not answer")
+    return None if result["healthy_count"] else "The model did not answer"
+
+
+async def rename_user(app: FastAPI, user_id: str, alias: str) -> None:
+    await _call_as_proxy(app, "POST", "/user/update", json={"user_id": user_id, "user_alias": alias})
+
+
 async def request_logs(app: FastAPI, query: Row) -> Row:
     return (await _call_as_proxy(app, "GET", "/spend/logs/v2", params=query)).json()
 
@@ -452,34 +543,72 @@ def called_by_loom() -> bool:
 
 async def may_see_sources(scope: Scope) -> bool:
     """Requests LiteLLM turns away count as allowed, so that it answers them in its own way."""
+    try:
+        return _is_admin(await _authenticated(scope))
+    except Exception:
+        return True
 
+
+async def administrator(scope: Scope) -> str | None:
+    """Who sent this request, if that is an administrator."""
+    try:
+        auth: Final = await _authenticated(scope)
+    except Exception:
+        return None
+    return (auth.user_id or "admin") if auth.user_role == LitellmUserRoles.PROXY_ADMIN else None
+
+
+async def _authenticated(scope: Scope) -> UserAPIKeyAuth:
     async def no_body() -> Message:
         return {"type": "http.request", "body": b"", "more_body": False}
 
     request: Final = Request(scope, no_body)
     credential: Final = request.headers.get("x-litellm-api-key") or request.headers.get("authorization") or ""
-    try:
-        auth: Final = await user_api_key_auth(request, api_key=credential)
-    except Exception:
-        return True
-    return _is_admin(auth)
+    return await user_api_key_auth(request, api_key=credential)
+
+
+async def create_key(app: FastAPI, form: Row) -> Row:
+    return (await _call_as_proxy(app, "POST", "/key/generate", json=form)).json()
+
+
+async def delete_keys(app: FastAPI, tokens: Sequence[str]) -> None:
+    if tokens:
+        await _call_as_proxy(app, "POST", "/key/delete", json={"keys": list(tokens)})
+
+
+async def create_team(app: FastAPI, team_id: str, form: Row) -> None:
+    await _call_as_proxy(app, "POST", "/team/new", json={**form, "team_id": team_id, "max_budget": 0})
+
+
+async def update_team(app: FastAPI, team_id: str, change: Row) -> None:
+    await _call_as_proxy(app, "POST", "/team/update", json={**change, "team_id": team_id})
+
+
+async def delete_team(app: FastAPI, team_id: str) -> None:
+    await _call_as_proxy(app, "POST", "/team/delete", json={"team_ids": [team_id]})
 
 
 async def update_key(app: FastAPI, token: str, change: Row) -> None:
     await _call_as_proxy(app, "POST", "/key/update", json={"key": token, **change})
 
 
-async def from_console(request: Request) -> bool:
-    """Whether the caller signed in, as opposed to using a key that an application holds."""
+async def console_session(request: Request) -> str | None:
+    """The stored token of the caller's console session. None for keys that an application holds."""
     from litellm.proxy.utils import hash_token
 
     credential: Final = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     rows: Final = await query(
-        'SELECT 1 AS found FROM "LiteLLM_VerificationToken" WHERE token = $1 AND team_id = $2',
+        'SELECT token FROM "LiteLLM_VerificationToken" WHERE token = $1 AND team_id = $2',
         hash_token(credential),
-        "litellm-dashboard",
+        CONSOLE_TEAM,
     )
-    return bool(rows)
+    return str(rows[0]["token"]) if rows else None
+
+
+async def lift_session_cap(token: str) -> None:
+    """LiteLLM's own endpoint cannot change a console session, whose team exists only in name."""
+    await query('UPDATE "LiteLLM_VerificationToken" SET max_budget = NULL WHERE token = $1 RETURNING token', token)
+    await forget_cached(token)
 
 
 async def check_password(password: str) -> None:

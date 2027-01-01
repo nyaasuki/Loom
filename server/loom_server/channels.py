@@ -121,6 +121,10 @@ async def _stored() -> Mapping[str, tuple[str, _Settings]]:
     }
 
 
+async def names() -> Mapping[str, str]:
+    return {channel_id: name for channel_id, (name, _) in (await _stored()).items()}
+
+
 async def _find(channel_id: str) -> tuple[str, _Settings]:
     found: Final = (await _stored()).get(channel_id)
     if found is None:

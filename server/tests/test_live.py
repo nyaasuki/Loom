@@ -34,6 +34,7 @@ def test_parallel_requests_overdraw_by_at_most_one(proxy: Proxy, new_user: NewUs
     probe = new_user(0)
     proxy.change(probe, "topup", "1")
     assert proxy.chat(proxy.key_for(probe)) == 200
+    time.sleep(1)  # until the amount held back gives way to what it really cost
     cost = proxy.balance(probe)["spend"]
     user_id = new_user(0)
     proxy.change(user_id, "topup", f"{cost * 4.5:.8f}")
@@ -360,15 +361,24 @@ def test_registration_needs_what_the_administrator_chose(proxy: Proxy) -> None:
 
 @contextmanager
 def signed_in(proxy: Proxy) -> Iterator[tuple[str, httpx.Client]]:
-    """A registered user with an open console session, as the console itself gets one."""
-    account = {"email": f"loom-test-{uuid.uuid4()}@example.com", "password": f"Own-{uuid.uuid4()}"}
-    with registration(proxy, "open") as visitor:
-        user_id = visitor.post("/loom/api/register", json=account).raise_for_status().json()["user_id"]
-        login = {"username": account["email"], "password": account["password"]}
-        token = visitor.post("/v2/login", json=login).raise_for_status().json()["token"]
-    session = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+    """A new user with an open console session. Does not register, because only 20 may do that in an hour."""
+    email, first, own = (f"loom-test-{uuid.uuid4()}@example.com", f"First-{uuid.uuid4()}", f"Own-{uuid.uuid4()}")
+    user = {"user_email": email, "user_role": "internal_user", "max_budget": 0, "auto_create_key": False}
+    user_id = proxy.admin.post("/user/new", json=user).raise_for_status().json()["user_id"]
+
+    def session(password: str) -> str:
+        with httpx.Client(base_url=proxy.admin.base_url, timeout=60) as visitor:
+            login = visitor.post("/v2/login", json={"username": email, "password": password})
+        token = login.raise_for_status().json()["token"]
+        return json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))["key"]
+
     try:
-        with proxy.as_key(session["key"]) as client:
+        proxy.admin.post("/user/update", json={"user_id": user_id, "password": first}).raise_for_status()
+        with proxy.as_key(session(first)) as client:
+            change = {"current_password": first, "new_password": own}
+            client.post("/user/password/change", json=change).raise_for_status()
+        with proxy.as_key(session(own)) as client:
+            client.delete("/loom/api/me/sessions").raise_for_status()
             yield user_id, client
     finally:
         proxy.admin.post("/user/delete", json={"user_ids": [user_id]}).raise_for_status()

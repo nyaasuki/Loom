@@ -29,7 +29,7 @@ const ledgerSchema = z.object({
       id: z.number(),
       user_id: z.string(),
       user_email: text,
-      kind: z.enum(["topup", "deduct", "clear", "limit", "unlimit", "redeem"]),
+      kind: z.enum(["topup", "deduct", "clear", "limit", "unlimit", "redeem", "payment"]),
       amount: z.number(),
       balance_after: z.number().nullable(),
       note: z.string(),
@@ -563,6 +563,7 @@ export const actions = {
       method: "POST",
       body: { ...key, ...(groups ? { metadata: { loom_groups: groups } } : {}) },
     }),
+  uncapSession: () => request("/loom/api/admin/session/uncap", anything, { method: "POST" }),
   setKeyGroups: (token: string, groups: GroupChoice | null) =>
     request(`/loom/api/admin/keys/${encodeURIComponent(token)}/groups`, anything, { method: "PUT", body: { groups } }),
   setUserGroups: (user_id: string, groups: Record<string, boolean>) =>

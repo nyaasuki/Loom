@@ -1,11 +1,14 @@
 import json
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from loom_server import upstream
 
 Registration = Literal["closed", "code", "open"]
+WebhookFormat = Literal["json", "feishu", "dingtalk", "wecom", "slack"]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+Url = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000, pattern=r"^(https?://\S+)?$")]
 
 
 class LoomSettings(BaseModel):
@@ -14,6 +17,17 @@ class LoomSettings(BaseModel):
     low_balance_threshold: float = Field(default=1.0, ge=0, le=1_000_000)
     registration: Registration = "closed"
     price_sync_started: bool = False
+    # Where users open the console, for links in mail and the way back from a payment.
+    site_url: Url = ""
+    verify_email: bool = False
+    notify_users: bool = True
+    notify_emails: tuple[Email, ...] = Field(default=(), max_length=20)
+    webhook_url: Url = ""
+    webhook_format: WebhookFormat = "json"
+    # Markdown shown on the page that explains how to connect, after the parts every gateway has.
+    guide: str = Field(default="", max_length=50_000)
+    # Zero turns scheduled tests of all models off.
+    model_check_hours: int = Field(default=0, ge=0, le=720)
 
 
 async def read_settings() -> LoomSettings:

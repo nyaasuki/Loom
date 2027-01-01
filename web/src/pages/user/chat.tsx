@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { actions, type ChatMessage, queries } from "@/lib/data";
 import { count, money, perMillion } from "@/lib/format";
+import { currentSession } from "@/lib/session.ts";
 import { Button, Field, Notice, Page, Select } from "@/ui/basics";
 import { LoadError } from "@/ui/table";
 
@@ -31,6 +32,8 @@ export function Chat() {
   const live = useRef<AbortController | null>(null);
   const [group, setGroup] = useState("");
   const end = useRef<HTMLDivElement>(null);
+  const isAdmin = currentSession()?.isAdmin === true;
+  const uncapped = useRef(false);
   const model = models.find(({ name }) => name === chosen) ?? models[0];
   const names = useQuery(queries.offeredGroups()).data?.items;
   // Without a group the automatic ones answer, so a model outside them needs one.
@@ -64,6 +67,10 @@ export function Chat() {
         ...(system.trim() ? [{ role: "system" as const, content: system.trim() }] : []),
         ...history.map(({ role, content }) => ({ role, content })),
       ];
+      if (isAdmin && !uncapped.current) {
+        await actions.uncapSession();
+        uncapped.current = true;
+      }
       for await (const { choices, usage } of actions.chat(model.name, asked, messages, controller.signal)) {
         const delta = choices[0]?.delta;
         answer = {
@@ -90,7 +97,7 @@ export function Chat() {
   return (
     <Page
       title="对话测试"
-      lead="直接试用模型，费用从你的余额扣除。对话只保存在这个页面，刷新后就会清空。"
+      lead={`直接试用模型，${isAdmin ? "花费记在你自己名下" : "费用从你的余额扣除"}。对话只保存在这个页面，刷新后就会清空。`}
       actions={
         <Button disabled={turns.length === 0 || running !== null} onClick={() => setTurns([])}>
           清空对话

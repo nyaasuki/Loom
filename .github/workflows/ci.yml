@@ -49,6 +49,8 @@ jobs:
       POSTGRES_PASSWORD: ci-only
       LOOM_URL: http://127.0.0.1:4000
       LOOM_TEST_MODEL: loom-ci
+      # The tests stand in for Stripe and a mail server. This is their address as the proxy's container sees it.
+      LOOM_TEST_HOST: host.docker.internal
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -72,9 +74,18 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Start the proxy image
         run: |
-          printf 'services:\n  db:\n    ports: ["127.0.0.1:5432:5432"]\n' > "$RUNNER_TEMP/ports.yml"
+          cat > "$RUNNER_TEMP/test.yml" <<'EOF'
+          services:
+            loom:
+              extra_hosts: ["host.docker.internal:host-gateway"]
+              environment:
+                LOOM_JOB_SECONDS: "3"
+                LOOM_STRIPE_URL: http://host.docker.internal:4998
+            db:
+              ports: ["127.0.0.1:5432:5432"]
+          EOF
           docker build -f deploy/Dockerfile -t loom-loom .
-          docker compose -f deploy/docker-compose.yml -f "$RUNNER_TEMP/ports.yml" up -d --no-build
+          docker compose -f deploy/docker-compose.yml -f "$RUNNER_TEMP/test.yml" up -d --no-build
           timeout 240 sh -c 'until curl -sf "$LOOM_URL/health/readiness" >/dev/null; do sleep 2; done'
           curl -sf "$LOOM_URL/model/new" -H "Authorization: Bearer $LITELLM_MASTER_KEY" -H "Content-Type: application/json" \
             -d '{"model_name":"loom-ci","litellm_params":{"model":"openai/gpt-4o","mock_response":"ok"},"model_info":{}}'

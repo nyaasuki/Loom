@@ -188,6 +188,36 @@ def test_a_closed_group_is_refused_everywhere(proxy: Proxy, shop: Shop, new_user
         assert shop.answer(key["key"]) == 429, "neither group is automatic"
 
 
+def test_administrators_use_closed_groups_without_limits(proxy: Proxy, shop: Shop) -> None:
+    channel = shop.channel("up")
+    closed = shop.group(2, channel, selectable=False)
+    with signed_in(proxy) as (user_id, client):
+        assert client.post("/loom/api/admin/session/uncap").status_code in (401, 403)
+        proxy.admin.post("/user/update", json={"user_id": user_id, "user_role": "proxy_admin"}).raise_for_status()
+        assert proxy.change(user_id, "unlimit").status_code == 200
+        time.sleep(5.5)  # How long a worker may keep what it read about groups and administrators.
+        offered = client.get("/loom/api/me/groups").raise_for_status().json()["items"]
+        assert closed in {group["id"] for group in offered}
+        made = {"key_alias": f"loom-{uuid.uuid4()}", "user_id": user_id}
+        key = client.post("/key/generate", json=made).raise_for_status().json()
+        body = {"groups": {"groups": [closed]}}
+        assert client.patch(f"/loom/api/me/keys/{key['token']}", json=body).status_code == 200
+        assert shop.answer(key["key"]) == "up"
+
+        session = client.headers["Authorization"].removeprefix("Bearer ")
+        cap = lambda: proxy.admin.get("/key/info", params={"key": session}).json()["info"]["max_budget"]  # noqa: E731
+        assert cap() is not None
+        assert client.post("/loom/api/admin/session/uncap").status_code == 200
+        assert cap() is None
+        body = {"model": shop.model, "messages": [{"role": "user", "content": "ping"}]}
+        asked = client.post("/v1/chat/completions", json={**body, "metadata": {"loom_groups": {"groups": [closed]}}})
+        assert asked.status_code == 200
+        time.sleep(0.5)
+        balance = client.get("/loom/api/me").json()["balance"]
+        assert balance["limited"] is False
+        assert balance["spend"] > 0
+
+
 def test_a_tag_has_its_own_order(shop: Shop, new_user: NewUser) -> None:
     user_id = new_user(None)
     tag = f"tag{uuid.uuid4().hex[:8]}"
