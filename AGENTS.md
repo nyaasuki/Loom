@@ -21,6 +21,8 @@ Loom is a self-hosted AI gateway: our console and balance system on top of LiteL
 - Loom's tables live in the `loom` Postgres schema. Change them by adding a numbered file to `server/loom_server/migrations/`, never by editing one that has shipped.
 - LiteLLM refuses unknown routes to non-admins. User routes depend on `current_user`, admin routes on `require_admin`.
 - The interface is in Chinese and opens in light mode, whatever the system setting. Dark mode is only for users who switch to it. Amounts are in US dollars, prices per million tokens.
-- New interface work uses shadcn/ui components with our own look. The current hand-written components in `web/src/ui/` stay until the planned redesign.
+- The interface is made of dots. `web/src/dots/` draws them on one canvas behind the page, `web/src/pictures/` turns data into them, and `Stage` or `Meter` puts them on a page. Every picture needs a label in words, and must also work with motion turned off.
+- `web/src/components/ui/` holds shadcn/ui components with our own look, written by hand in its conventions. `web/src/ui/` and `web/src/components/` build on them. Use these before adding another component, and `Glyph` for marks, not an icon set.
+- A page opens with one sentence that says the most important fact. Saving sits at the foot of a sheet, and deleting has its own row that asks once more (`Danger`).
 - Write commit messages as Conventional Commits.
 - After an upgrade or a change to either side, run the live tests and the browser test in `docs/development.md`.
