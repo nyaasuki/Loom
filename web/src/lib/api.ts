@@ -15,6 +15,7 @@ type Options = {
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 };
 
 /** LiteLLM wraps error text in several shapes, sometimes with a printed Python dict inside. */
@@ -47,16 +48,14 @@ const translations: readonly (readonly [RegExp, string])[] = [
   [/^Password does not meet the required policy/, "密码不符合要求。"],
   [/^This password appears in known data breaches/, "这个密码在已知的泄露数据里出现过，请换一个。"],
   [/Current password is incorrect/i, "当前密码不正确。"],
+  [/max_budget .* cannot exceed the caller's own max_budget/, "密钥的花费上限不能超过你的累计额度。"],
+  [/^ExceededBudget: User/, "余额已用完，充值后才能继续。"],
 ];
 
 /** Falls back to the server's own words, which are more useful than a generic Chinese message. */
 export const translate = (message: string) => translations.find(([known]) => known.test(message))?.[1] ?? message;
 
-export async function request<T extends z.ZodType>(
-  path: string,
-  schema: T,
-  options: Options = {},
-): Promise<z.output<T>> {
+async function send(path: string, options: Options): Promise<Response> {
   const query = Object.entries(options.query ?? {}).filter(([, value]) => value !== undefined && value !== "");
   const search = new URLSearchParams(query.map(([key, value]) => [key, String(value)])).toString();
   const session = currentSession();
@@ -69,16 +68,51 @@ export async function request<T extends z.ZodType>(
       ...options.headers,
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
   });
-  const text = await response.text();
-  const body = parseJson(text);
-  if (response.ok) return schema.parse(body);
-  const message = errorMessage(body) || `请求失败（${response.status}）`;
+  if (response.ok) return response;
+  const message = errorMessage(parseJson(await response.text())) || `请求失败（${response.status}）`;
   if (response.status === 401 && session && isExpired(message)) {
     forgetSession();
     window.location.assign("/loom/login");
   }
   throw new ApiError(translate(message), response.status);
+}
+
+export async function request<T extends z.ZodType>(
+  path: string,
+  schema: T,
+  options: Options = {},
+): Promise<z.output<T>> {
+  const response = await send(path, options);
+  return schema.parse(parseJson(await response.text()));
+}
+
+/** Yields each event of a server-sent stream. A failure after the stream has started arrives as an event too. */
+export async function* stream<T extends z.ZodType>(
+  path: string,
+  schema: T,
+  options: Options,
+): AsyncGenerator<z.output<T>> {
+  const response = await send(path, options);
+  if (!response.body) return;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let waiting = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    const lines = (waiting + (value ?? "")).split("\n");
+    waiting = done ? "" : lines.pop() ?? "";
+    for (const line of lines) {
+      const data = /^data:\s*(.+?)\s*$/.exec(line)?.[1];
+      if (!data || data === "[DONE]") continue;
+      const event = parseJson(data);
+      if (event && typeof event === "object" && "error" in event) {
+        throw new ApiError(translate(errorMessage(event.error)), response.status);
+      }
+      yield schema.parse(event);
+    }
+    if (done) return;
+  }
 }
 
 const isExpired = (message: string) => /expired|invalid proxy server token|token_not_found/i.test(message);

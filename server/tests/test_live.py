@@ -1,3 +1,5 @@
+import base64
+import json
 import os
 import time
 import uuid
@@ -354,3 +356,121 @@ def test_registration_needs_what_the_administrator_chose(proxy: Proxy) -> None:
     finally:
         if created:
             proxy.admin.post("/user/delete", json={"user_ids": created}).raise_for_status()
+
+
+@contextmanager
+def signed_in(proxy: Proxy) -> Iterator[tuple[str, httpx.Client]]:
+    """A registered user with an open console session, as the console itself gets one."""
+    account = {"email": f"loom-test-{uuid.uuid4()}@example.com", "password": f"Own-{uuid.uuid4()}"}
+    with registration(proxy, "open") as visitor:
+        user_id = visitor.post("/loom/api/register", json=account).raise_for_status().json()["user_id"]
+        login = {"username": account["email"], "password": account["password"]}
+        token = visitor.post("/v2/login", json=login).raise_for_status().json()["token"]
+    session = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+    try:
+        with proxy.as_key(session["key"]) as client:
+            yield user_id, client
+    finally:
+        proxy.admin.post("/user/delete", json={"user_ids": [user_id]}).raise_for_status()
+
+
+def test_a_user_changes_only_their_own_keys(proxy: Proxy, new_user: NewUser) -> None:
+    other = proxy.admin.post("/key/generate", json={"user_id": new_user(0)}).json()
+    with signed_in(proxy) as (user_id, client):
+        proxy.change(user_id, "topup", "5")
+        mine = client.post("/key/generate", json={"key_alias": f"loom-test-{uuid.uuid4()}", "max_budget": 1}).json()
+
+        def change(token: str, body: dict[str, object], caller: httpx.Client = client) -> int:
+            return caller.patch(f"/loom/api/me/keys/{token}", json=body).status_code
+
+        def stored() -> dict[str, object]:
+            return proxy.admin.get("/key/info", params={"key": mine["token"]}).raise_for_status().json()["info"]
+
+        name = f"loom-test-{uuid.uuid4()}"
+        assert change(mine["token"], {"key_alias": name, "max_budget": 2, "duration": "30d"}) == 200
+        assert (stored()["key_alias"], stored()["max_budget"], stored()["models"]) == (name, 2, [])
+        assert stored()["expires"] is not None
+        assert change(mine["token"], {"models": ["another-model"], "max_budget": None, "duration": "-1"}) == 200
+        assert (stored()["key_alias"], stored()["max_budget"], stored()["expires"]) == (name, None, None)
+        assert proxy.chat(mine["key"]) >= 400
+        assert change(mine["token"], {"models": [proxy.model]}) == 200
+        assert proxy.chat(mine["key"]) == 200
+
+        proxy.admin.post("/key/block", json={"key": mine["token"]}).raise_for_status()
+        assert change(mine["token"], {"models": []}) == 200
+        assert proxy.chat(mine["key"]) >= 400, "a key an administrator stopped stays stopped"
+        proxy.admin.post("/key/unblock", json={"key": mine["token"]}).raise_for_status()
+
+        assert change(other["token"], {"key_alias": "taken"}) == 404
+        assert change(mine["token"], {"max_budget": 6}) == 400
+        for field in ({"user_id": other["user_id"]}, {"rpm_limit": 1}, {"spend": 0}, {"duration": "forever"}):
+            assert change(mine["token"], field) == 422, field
+        with proxy.as_key(mine["key"]) as application:
+            assert change(mine["token"], {"max_budget": None}, application) == 403
+
+
+def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) -> None:
+    setting = "/config/cost_margin_config"
+    before = proxy.admin.get(setting).raise_for_status().json()["values"]
+    provider = next(m for m in proxy.admin.get("/loom/api/admin/models").json()["items"] if m["name"] == proxy.model)[
+        "provider"
+    ]
+    user_id = new_user(None)
+    key = proxy.key_for(user_id)
+
+    def with_margin(margin: dict[str, object]) -> tuple[dict[str, object], float]:
+        proxy.admin.patch(setting, json=margin).raise_for_status()
+        spent = proxy.balance(user_id)["spend"]
+        assert proxy.chat(key) == 200
+        time.sleep(0.5)
+        with proxy.as_key(key) as client:
+            models = client.get("/loom/api/me/models").raise_for_status().json()["items"]
+        shown = next(model for model in models if model["name"] == proxy.model)
+        return shown, proxy.balance(user_id)["spend"] - spent
+
+    try:
+        plain, cost = with_margin({})
+        assert plain["fee"] == 0
+        for margin, factor, fee in (
+            ({"global": 1.0}, 2, 0),
+            ({"global": 1.0, provider: 0.5}, 1.5, 0),
+            ({provider: {"percentage": 0.5, "fixed_amount": 0.001}}, 1.5, 0.001),
+        ):
+            shown, billed = with_margin(margin)
+            assert shown["input"] == pytest.approx(plain["input"] * factor)
+            assert shown["output"] == pytest.approx(plain["output"] * factor)
+            assert shown["fee"] == pytest.approx(fee)
+            assert billed == pytest.approx(cost * factor + fee, rel=1e-3)
+            listed = next(
+                m for m in proxy.admin.get("/loom/api/admin/models").json()["items"] if m["name"] == proxy.model
+            )
+            assert (listed["input"], listed["markup"]["factor"]) == (pytest.approx(plain["input"]), factor)
+    finally:
+        proxy.admin.patch(setting, json=before).raise_for_status()
+
+
+def test_a_failing_model_is_answered_by_its_backup(proxy: Proxy, new_user: NewUser) -> None:
+    user_id = new_user(None)
+    key = proxy.key_for(user_id)
+    assert proxy.chat(key) == 200
+    time.sleep(0.5)
+    cost = proxy.balance(user_id)["spend"]
+    name = f"loom-test-{uuid.uuid4()}"
+    params = {"model": "openai/gpt-4o", "api_key": "none", "mock_response": "litellm.InternalServerError"}
+    created = proxy.admin.post(
+        "/model/new", json={"model_name": name, "litellm_params": params, "model_info": {}}
+    ).raise_for_status()
+    failing = Proxy(admin=proxy.admin, model=name)
+    try:
+        assert failing.chat(key) >= 500
+        rule = {"model": name, "fallback_models": [proxy.model], "fallback_type": "general"}
+        proxy.admin.post("/fallback", json=rule).raise_for_status()
+        rules = proxy.admin.get("/router/settings").json()["current_values"]["fallbacks"]
+        assert {name: [proxy.model]} in rules
+        assert failing.chat(key) == 200
+        time.sleep(0.5)
+        assert proxy.balance(user_id)["spend"] == pytest.approx(cost * 2), "the model that answered sets the price"
+        proxy.admin.delete(f"/fallback/{name}", params={"fallback_type": "general"}).raise_for_status()
+        assert failing.chat(key) >= 500
+    finally:
+        proxy.admin.post("/model/delete", json={"id": created.json()["model_id"]}).raise_for_status()

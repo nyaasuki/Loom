@@ -46,6 +46,7 @@ const userPages = [
   createRoute({ ...user("/"), component: lazy(() => import("./pages/user/overview"), "UserOverview") }),
   createRoute({ ...user("/keys"), component: lazy(() => import("./pages/user/keys"), "UserKeys") }),
   createRoute({ ...user("/models"), component: lazy(() => import("./pages/user/models"), "UserModels") }),
+  createRoute({ ...user("/chat"), component: lazy(() => import("./pages/user/chat"), "Chat") }),
   createRoute({ ...user("/usage"), component: lazy(() => import("./pages/user/usage"), "UserUsage") }),
   createRoute({ ...user("/ledger"), component: lazy(() => import("./pages/user/ledger"), "UserLedger") }),
   createRoute({ ...user("/account"), component: lazy(() => import("./pages/user/account"), "Account") }),
@@ -75,6 +76,8 @@ const adminPages = [
   }),
   createRoute({ ...page("/codes"), component: lazy(() => import("./pages/admin/codes"), "Codes") }),
   createRoute({ ...page("/models"), component: lazy(() => import("./pages/admin/models"), "AdminModels") }),
+  createRoute({ ...page("/routing"), component: lazy(() => import("./pages/admin/routing"), "Routing") }),
+  createRoute({ ...page("/markup"), component: lazy(() => import("./pages/admin/markup"), "MarkupPage") }),
   createRoute({ ...page("/prices"), component: lazy(() => import("./pages/admin/prices"), "Prices") }),
   createRoute({
     ...page("/logs"),

@@ -1,6 +1,7 @@
 /**
  * Walks both consoles against a running proxy: a new user is created, credited, signs in, makes a key, spends,
- * runs out of balance and is refused. An administrator edits the user, the key and a model. Run it after every LiteLLM upgrade.
+ * tries the chat page, runs out of balance and is refused. An administrator edits the user, the key and a model, marks
+ * prices up and sets a backup model. Run it after every LiteLLM upgrade.
  *
  *   LOOM_URL=http://localhost:4000 LOOM_ADMIN_USER=... LOOM_ADMIN_PASSWORD=... LOOM_TEST_MODEL=... npm run test:browser
  *
@@ -116,6 +117,81 @@ async function changeModel(page) {
   await row.getByRole("button", { name: "删除" }).click();
   await page.getByRole("dialog").locator("button[type=submit]").click();
   await row.waitFor({ state: "detached" });
+}
+
+/** Marks prices up for everyone, and checks that a user sees the price they pay. */
+async function markUp(admin, user) {
+  await visit(user, "user-models", "/models");
+  const price = async () => {
+    const cells = await user.getByRole("row", { name: model }).first().getByRole("cell").allInnerTexts();
+    return Number(cells[3].replace(/[$,]/g, ""));
+  };
+  const before = await price();
+  const setDefault = (percent) => edit(admin, /^默认/, (dialog) => dialog.getByLabel("加价（%）").fill(percent));
+  await visit(admin, "admin-markup-before", "/admin/markup");
+  const earlier = (await admin.getByRole("row", { name: /^默认/ }).getByRole("cell").nth(1).innerText()).replace(
+    "%",
+    "",
+  );
+  await setDefault("100");
+  await admin.getByRole("row", { name: /^默认/ }).getByText("$2.00").waitFor();
+  await visit(admin, "admin-markup", "/admin/markup");
+  await visit(admin, "admin-models-marked", "/admin/models");
+  await user.reload();
+  await user.getByRole("row", { name: model }).first().waitFor();
+  if (earlier === "0") assert.equal(await price(), before * 2, "users see the marked-up price");
+  await visit(admin, "admin-markup", "/admin/markup");
+  await setDefault(earlier);
+}
+
+/** Gives a model that always fails a backup. */
+async function addBackup(admin) {
+  const name = `loom-e2e-failing-${Date.now()}`;
+  const call = (path, body) =>
+    admin.evaluate(
+      async ([path, body]) => {
+        const token = document.cookie.match(/token=([^;]+)/)[1];
+        const { key } = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+        const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}` };
+        return (await fetch(path, { method: "POST", headers, body: JSON.stringify(body) })).json();
+      },
+      [path, body],
+    );
+  const params = { model: "openai/gpt-4o", api_key: "none", mock_response: "litellm.InternalServerError" };
+  const { model_id } = await call("/model/new", { model_name: name, litellm_params: params, model_info: {} });
+  const row = admin.getByRole("row", { name });
+  await visit(admin, "admin-routing-before", "/admin/routing");
+  await admin.getByRole("button", { name: "添加备用模型" }).click();
+  await admin.getByLabel("模型", { exact: true }).selectOption(name);
+  await admin.getByLabel("第一备用").selectOption(model);
+  if (shots) await admin.screenshot({ path: join(shots, "admin-add-backup.png") });
+  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  await row.getByText(`1. ${model}`).waitFor();
+
+  const retries = admin.getByLabel("重试次数");
+  const before = await retries.inputValue();
+  for (const value of [before === "3" ? "4" : "3", before]) {
+    await retries.fill(value);
+    await admin.getByRole("button", { name: "保存设置" }).click();
+    await admin.getByRole("button", { name: "保存设置", disabled: true }).waitFor();
+  }
+  await visit(admin, "admin-routing", "/admin/routing");
+
+  await visit(admin, "admin-chat", "/chat");
+  await admin.getByLabel("模型", { exact: true }).selectOption(name);
+  await ask(admin, "ping");
+  await admin.getByText(/输出 \d+ tokens/).waitFor({ timeout: 30_000 });
+
+  await visit(admin, "admin-routing", "/admin/routing");
+  await row.getByRole("button", { name: "删除" }).click();
+  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  await row.waitFor({ state: "detached" });
+  await call("/model/delete", { id: model_id });
+}
+
+async function ask(page, text) {
+  await page.getByLabel("消息").fill(text);
+  await page.getByLabel("消息").press("Enter");
 }
 
 /** A visitor registers with one code and tops up with another. */
@@ -234,6 +310,24 @@ try {
 
   assert.equal((await chat(key)).status, 200, "a funded user can call the model");
 
+  await edit(user, alias, async (dialog) => {
+    assert.equal(await dialog.getByLabel("每分钟请求数").count(), 0, "rate limits are for administrators");
+    await dialog.getByLabel("花费上限（美元）").fill("2");
+    await dialog.getByLabel("有效期").selectOption("90d");
+  });
+  await user.getByRole("row", { name: alias }).getByText("$2.00").waitFor();
+
+  await visit(user, "user-chat-empty", "/chat");
+  await user.getByLabel("模型", { exact: true }).selectOption(model);
+  await ask(user, "你好");
+  await user.getByText(/输出 \d+ tokens/).waitFor();
+  await ask(user, "再说一次");
+  await user
+    .getByText(/输出 \d+ tokens/)
+    .nth(1)
+    .waitFor();
+  if (shots) await user.screenshot({ path: join(shots, "user-chat.png") });
+
   for (const [name, path] of [
     ["user-overview", "/"],
     ["user-keys", "/keys"],
@@ -258,6 +352,8 @@ try {
   await admin.getByRole("row", { name: alias }).getByText(email).waitFor();
   assert.equal((await chat(key)).status, 200, "an edited key still works");
   await changeModel(admin);
+  await markUp(admin, user);
+  await addBackup(admin);
 
   await visit(admin, "admin-users", "/admin/users");
   await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
@@ -284,6 +380,12 @@ try {
   assert(refused.status >= 400, `a user without balance is refused, got ${refused.status}`);
   await visit(user, "user-overview-empty", "/");
   await user.getByText("余额已用完").waitFor();
+  await visit(user, "user-chat-refused", "/chat");
+  expectedFailure = true;
+  await ask(user, "你好");
+  await user.getByText("余额已用完，充值后才能继续。").waitFor();
+  expectedFailure = false;
+  assert.equal(await user.getByLabel("消息").inputValue(), "你好", "a refused message is not lost");
 
   const details = user
     .getByRole("row", { name: alias })
@@ -328,12 +430,16 @@ try {
   await admin.getByRole("dialog").getByRole("button", { name: "删除用户" }).click();
   await admin.getByText("没有符合条件的用户。").waitFor();
   assert((await chat(key)).status >= 400, "a deleted user's key stops working");
+  expectedFailure = true; // The session went with the user.
   await user.getByRole("button", { name: "退出登录" }).first().click();
 
   assert.deepEqual(problems, []);
   console.log("Both consoles passed");
 } catch (error) {
   console.error(problems.join("\n"));
+  for (const [index, page] of (shots ? browser.contexts().flatMap((context) => context.pages()) : []).entries()) {
+    await page.screenshot({ path: join(shots, `failed-${index}.png`) });
+  }
   throw error;
 } finally {
   await browser.close();

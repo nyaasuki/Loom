@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { errorMessage, translate } from "./api.ts";
+import { z } from "zod";
+import { errorMessage, stream, translate } from "./api.ts";
 import { csv } from "./csv.ts";
 import { daysIn, lastDays, money, perMillion } from "./format.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
@@ -58,4 +59,26 @@ test("exported text is quoted and cannot run as a formula", () => {
     ]),
     '"a,b","say ""hi"""\r\n\'=1+1,-2',
   );
+});
+
+test("a stream survives events split across packets and reports a late failure", async (context) => {
+  const encoder = new TextEncoder();
+  const packets = [
+    'data: {"n":1}\r\n\r\nda',
+    'ta: {"n":2}\n\n: keep-alive\n\n',
+    'data: {"error":{"message":"lost"}}\n\n',
+  ];
+  const body = new ReadableStream({
+    start(controller) {
+      for (const packet of packets) controller.enqueue(encoder.encode(packet));
+      controller.close();
+    },
+  });
+  Object.assign(globalThis, { document: { cookie: "" } });
+  context.mock.method(globalThis, "fetch", async () => new Response(body));
+  const seen: number[] = [];
+  await assert.rejects(async () => {
+    for await (const { n } of stream("/", z.object({ n: z.number() }), {})) seen.push(n);
+  }, /lost/);
+  assert.deepEqual(seen, [1, 2]);
 });

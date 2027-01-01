@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from loom_server.balance import BalanceChange, balance_of, signed_amount
 from loom_server.migrate import libpq_url
-from loom_server.pricing import configured_model, price_rows
+from loom_server.pricing import Markup, configured_model, highest, price_rows
 
 
 def test_balance_is_credit_minus_spend() -> None:
@@ -52,3 +52,8 @@ def test_price_rows_skip_the_sample_and_ignore_non_numbers() -> None:
 def test_a_model_without_any_price_is_reported_as_unpriced() -> None:
     assert not configured_model({"model_name": "m", "model_info": {"input_cost_per_token": 0}})["priced"]
     assert configured_model({"model_name": "m", "model_info": {"output_cost_per_token": 1e-6}})["priced"]
+
+
+def test_a_name_served_by_several_providers_shows_the_highest_markup() -> None:
+    assert highest((Markup(1.2, 0.001), Markup(1.5, 0))) == Markup(1.5, 0.001)
+    assert highest(()) == Markup(1, 0)

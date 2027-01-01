@@ -69,6 +69,27 @@ def unpriced_models_refused() -> bool:
     return litellm.block_requests_for_models_without_pricing is True
 
 
+def adjusted_cost(cost: float, provider: str | None) -> float:
+    """What a request of this cost is billed after LiteLLM's own discount and margin for the provider."""
+    from litellm.cost.shared.pricing_bridge import adjusted_cost as adjust
+
+    return adjust(cost, provider).cost
+
+
+def billing_provider(params: Row) -> str | None:
+    """The provider LiteLLM looks a margin up by. The price table's provider can be a finer one."""
+    import litellm
+
+    try:
+        return litellm.get_llm_provider(
+            model=str(params.get("model") or ""),
+            custom_llm_provider=params.get("custom_llm_provider"),
+            api_base=params.get("api_base"),
+        )[1]
+    except litellm.BadRequestError:
+        return None
+
+
 def cost_map() -> CostMap | None:
     import litellm
     from litellm.litellm_core_utils.get_model_cost_map import (
@@ -129,6 +150,23 @@ async def create_user(app: FastAPI, user_id: str, email: str) -> None:
 
 async def delete_user(app: FastAPI, user_id: str) -> None:
     await _call_as_proxy(app, "POST", "/user/delete", json={"user_ids": [user_id]})
+
+
+async def update_key(app: FastAPI, token: str, change: Row) -> None:
+    await _call_as_proxy(app, "POST", "/key/update", json={"key": token, **change})
+
+
+async def from_console(request: Request) -> bool:
+    """Whether the caller signed in, as opposed to using a key that an application holds."""
+    from litellm.proxy.utils import hash_token
+
+    credential: Final = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    rows: Final = await query(
+        'SELECT 1 AS found FROM "LiteLLM_VerificationToken" WHERE token = $1 AND team_id = $2',
+        hash_token(credential),
+        "litellm-dashboard",
+    )
+    return bool(rows)
 
 
 async def check_password(password: str) -> None:

@@ -9,6 +9,7 @@ const userNav = [
   ["/", "概览"],
   ["/keys", "我的密钥"],
   ["/models", "模型与价格"],
+  ["/chat", "对话测试"],
   ["/usage", "用量与请求"],
   ["/ledger", "余额流水"],
   ["/account", "账户"],
@@ -20,7 +21,9 @@ const adminNav = [
   ["/admin/codes", "注册与兑换码"],
   ["/admin/keys", "密钥"],
   ["/admin/models", "模型"],
+  ["/admin/routing", "故障切换"],
   ["/admin/prices", "价格同步"],
+  ["/admin/markup", "加价倍率"],
   ["/admin/logs", "请求日志"],
   ["/admin/ledger", "余额流水"],
 ] as const;

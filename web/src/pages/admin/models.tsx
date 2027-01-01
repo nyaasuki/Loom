@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { actions, type Model, queries } from "@/lib/data";
-import { perMillion } from "@/lib/format";
+import { money, perMillion } from "@/lib/format";
 import { Badge, Button, Input, Notice, Page, Segmented, TextField } from "@/ui/basics";
 import { Dialog, FormDialog } from "@/ui/dialog";
 import { LoadError, Table } from "@/ui/table";
@@ -19,7 +19,7 @@ export function AdminModels() {
   return (
     <Page
       title="模型"
-      lead="价格单位是美元每百万 tokens。没有单独设置价格的模型使用同步来的官方价格。"
+      lead="价格单位是美元每百万 tokens。没有单独设置价格的模型使用同步来的官方价格。设置了加价时，下面一行是用户实际支付的价格。"
       actions={
         <Button tone="primary" onClick={() => setOpen({ kind: "create" })}>
           添加模型
@@ -55,9 +55,9 @@ export function AdminModels() {
               ),
             },
             { title: "供应商模型", cell: (model) => model.target },
-            { title: "输入", numeric: true, cell: (model) => perMillion(model.input) },
-            { title: "输出", numeric: true, cell: (model) => perMillion(model.output) },
-            { title: "缓存读取", numeric: true, cell: (model) => perMillion(model.cache_read) },
+            { title: "输入", numeric: true, cell: (model) => <Price model={model} cost={model.input} /> },
+            { title: "输出", numeric: true, cell: (model) => <Price model={model} cost={model.output} /> },
+            { title: "缓存读取", numeric: true, cell: (model) => <Price model={model} cost={model.cache_read} /> },
             {
               title: "操作",
               numeric: true,
@@ -98,6 +98,22 @@ export function AdminModels() {
         </FormDialog>
       ) : null}
     </Page>
+  );
+}
+
+function Price({ model, cost }: { model: Model; cost: number | null }) {
+  const { factor, fee } = model.markup;
+  const marked = cost !== null && (factor !== 1 || fee > 0);
+  return (
+    <div>
+      <div>{perMillion(cost)}</div>
+      {marked ? (
+        <div className="text-muted text-[13px]">
+          用户 {perMillion(cost * factor)}
+          {fee > 0 ? ` + ${money(fee)}/次` : ""}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

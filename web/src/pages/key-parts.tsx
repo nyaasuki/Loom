@@ -97,8 +97,8 @@ export function CreateKey({ forUser, onClose }: { forUser?: { initial: string };
   );
 }
 
-/** LiteLLM lets only administrators change an existing key. */
-export function EditKey({ target, onClose }: { target: Key; onClose: () => void }) {
+/** The owner and rate limits are left out when users edit their own keys. */
+export function EditKey({ target, own = false, onClose }: { target: Key; own?: boolean; onClose: () => void }) {
   const models = target.models ?? [];
   const [userId, setUserId] = useState(target.user_id ?? "");
   const [name, setName] = useState(target.key_alias ?? "");
@@ -114,25 +114,31 @@ export function EditKey({ target, onClose }: { target: Key; onClose: () => void 
       done="密钥已保存"
       disabled={isIncomplete(access)}
       onClose={onClose}
-      onSubmit={() =>
-        actions.updateKey({
-          key: target.token,
+      onSubmit={() => {
+        const change = {
           key_alias: name.trim(),
           models: access.kind === "some" ? [...access.models] : [],
           max_budget: asLimit(cap),
+          ...(lifetime === "keep" ? {} : { duration: lifetime || "-1" }),
+        };
+        if (own) return actions.updateOwnKey(target.token, change);
+        return actions.updateKey({
+          key: target.token,
+          ...change,
           rpm_limit: asLimit(rpm),
           tpm_limit: asLimit(tpm),
-          ...(lifetime === "keep" ? {} : { duration: lifetime || "-1" }),
           ...(userId && userId !== target.user_id ? { user_id: userId } : {}),
-        })
-      }
+        });
+      }}
     >
-      <UserPicker
-        value={userId}
-        none={target.user_id ? undefined : "不绑定"}
-        hint="花费从这个用户的余额扣除。没有绑定用户的密钥不受余额限制。"
-        onChange={setUserId}
-      />
+      {own ? null : (
+        <UserPicker
+          value={userId}
+          none={target.user_id ? undefined : "不绑定"}
+          hint="花费从这个用户的余额扣除。没有绑定用户的密钥不受余额限制。"
+          onChange={setUserId}
+        />
+      )}
       <TextField label="名称" required value={name} onChange={(event) => setName(event.target.value)} />
       <div className="grid grid-cols-2 gap-4">
         <TextField
@@ -157,7 +163,7 @@ export function EditKey({ target, onClose }: { target: Key; onClose: () => void 
           )}
         </Field>
       </div>
-      <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />
+      {own ? null : <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />}
       <ModelAccessField value={access} onChange={setAccess} />
     </FormDialog>
   );

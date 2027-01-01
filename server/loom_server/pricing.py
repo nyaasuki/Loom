@@ -1,7 +1,8 @@
 """Keeps a history of model prices. LiteLLM downloads the price table, and this records what each download changed."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Final
 
 from loom_server import upstream
@@ -106,15 +107,53 @@ async def price_changes(models: tuple[str, ...] | None, page: int, page_size: in
     return {"total": rows[0]["total"] if rows else 0, "items": rows}
 
 
+@dataclass(frozen=True, slots=True)
+class Markup:
+    """A request that costs LiteLLM's price is billed at price * factor + fee."""
+
+    factor: float
+    fee: float
+
+    def price(self, cost: float | None) -> float | None:
+        return None if cost is None else cost * self.factor
+
+
+def markup_for(provider: str | None) -> Markup:
+    fee: Final = upstream.adjusted_cost(0.0, provider)
+    return Markup(factor=round(upstream.adjusted_cost(1.0, provider) - fee, 10), fee=fee)
+
+
+def highest(markups: Iterable[Markup]) -> Markup:
+    """One name can be served by several providers, and a user should never pay more than the price shown."""
+    known: Final = tuple(markups) or (Markup(1.0, 0.0),)
+    return Markup(factor=max(m.factor for m in known), fee=max(m.fee for m in known))
+
+
+def offered_model(group: Mapping[str, object]) -> dict[str, object]:
+    markup: Final = highest(markup_for(str(provider)) for provider in group.get("providers") or ())
+    return {
+        "name": group["model_group"],
+        "providers": group.get("providers") or (),
+        "mode": group.get("mode"),
+        "max_input_tokens": group.get("max_input_tokens"),
+        "input": markup.price(_number(group.get("input_cost_per_token"))),
+        "output": markup.price(_number(group.get("output_cost_per_token"))),
+        "fee": markup.fee,
+    }
+
+
 def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
     params: Final = entry.get("litellm_params") or {}
     info: Final = entry.get("model_info") or {}
     prices: Final = {column: _number(info.get(field)) for column, field in _FIELDS.items()}
+    provider: Final = upstream.billing_provider(params)
+    markup: Final = markup_for(provider)
     return {
         "id": info.get("id"),
         "name": entry.get("model_name"),
         "target": params.get("model"),
-        "provider": info.get("litellm_provider"),
+        "provider": provider,
+        "markup": {"factor": markup.factor, "fee": markup.fee},
         "price_key": info.get("key"),
         "editable": info.get("db_model") is True,
         "mode": info.get("mode"),

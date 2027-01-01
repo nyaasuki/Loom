@@ -155,7 +155,7 @@ export function RequestLog({ userId, showUser = false }: { userId?: string; show
   const [model, setModel] = useState("");
   const [alias, setAlias] = useState("");
   const [open, setOpen] = useState<LogRow | null>(null);
-  const models = useQuery(queries.modelGroups()).data?.data ?? [];
+  const models = useQuery(queries.offeredModels()).data ?? [];
   const keyAlias = useDeferredValue(alias.trim());
   const range: Range = useMemo(() => lastDays(Number(span)), [span]);
   const columns = [
@@ -184,8 +184,8 @@ export function RequestLog({ userId, showUser = false }: { userId?: string; show
         </Select>
         <Select aria-label="模型" value={model} onChange={(event) => filter(setModel, event.target.value)}>
           <option value="">全部模型</option>
-          {models.map(({ model_group }) => (
-            <option key={model_group}>{model_group}</option>
+          {models.map(({ name }) => (
+            <option key={name}>{name}</option>
           ))}
         </Select>
         <Input

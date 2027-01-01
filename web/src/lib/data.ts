@@ -1,7 +1,7 @@
 /** Every endpoint the console uses. Responses are checked here, so an upstream change fails in one visible place. */
 import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
-import { errorMessage, request } from "./api";
+import { errorMessage, request, stream } from "./api";
 import { dayKey, type Range } from "./format";
 
 const num = z
@@ -108,25 +108,24 @@ const logsSchema = z.object({
 });
 export type LogRow = z.output<typeof logsSchema>["data"][number];
 
-const modelGroupsSchema = z.object({
-  data: z.array(
-    z.object({
-      model_group: z.string(),
-      providers: z.array(z.string()),
-      mode: text,
-      max_input_tokens: num,
-      input_cost_per_token: num,
-      output_cost_per_token: num,
-    }),
-  ),
+/** Prices include the administrator's markup. */
+const offeredModelSchema = z.object({
+  name: z.string(),
+  providers: z.array(z.string()),
+  mode: text,
+  max_input_tokens: num,
+  input: num,
+  output: num,
+  fee: z.number(),
 });
-export type ModelGroup = z.output<typeof modelGroupsSchema>["data"][number];
+export type OfferedModel = z.output<typeof offeredModelSchema>;
 
 const modelSchema = z.object({
   id: z.string(),
   name: z.string(),
   target: text,
   provider: text,
+  markup: z.object({ factor: z.number(), fee: z.number() }),
   price_key: text,
   editable: z.boolean(),
   blocked: z.boolean(),
@@ -139,6 +138,36 @@ const modelSchema = z.object({
   cache_write: num,
 });
 export type Model = z.output<typeof modelSchema>;
+
+const marginSchema = z.union([
+  z.number().transform((percentage) => ({ percentage, fixed_amount: 0 })),
+  z.object({ percentage: z.number().default(0), fixed_amount: z.number().default(0) }),
+]);
+export type Margin = z.output<typeof marginSchema>;
+
+const marginsSchema = z.object({ values: z.record(z.string(), marginSchema), editable: z.boolean() });
+
+const routerSettingsSchema = z.object({
+  current_values: z.object({
+    fallbacks: z.array(z.record(z.string(), z.array(z.unknown()))).nullish(),
+    routing_strategy: z.string(),
+    num_retries: num,
+    timeout: num,
+    allowed_fails: num,
+    cooldown_time: num,
+  }),
+  source: z.record(z.string(), z.string()),
+});
+export type RouterSettings = z.output<typeof routerSettingsSchema>;
+
+const chatChunkSchema = z.object({
+  choices: z
+    .array(z.object({ delta: z.object({ content: text, reasoning_content: text }).nullish() }))
+    .nullish()
+    .transform((value) => value ?? []),
+  usage: z.object({ prompt_tokens: z.number(), completion_tokens: z.number() }).nullish(),
+});
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
 const usersSchema = z.object({
   total: z.number(),
@@ -283,6 +312,7 @@ export async function wholeLedger(scope: "mine" | "all", filter: LedgerFilter): 
 const utc = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
 
 const REFUSE_UNPRICED = "/config/block_requests_for_models_without_pricing";
+const MARGINS = "/config/cost_margin_config";
 
 export const queries = {
   me: () =>
@@ -345,8 +375,18 @@ export const queries = {
           },
         }),
     }),
-  modelGroups: () =>
-    queryOptions({ queryKey: ["model-groups"], queryFn: () => request("/model_group/info", modelGroupsSchema) }),
+  offeredModels: () =>
+    queryOptions({
+      queryKey: ["offered-models"],
+      queryFn: async () =>
+        (await request("/loom/api/me/models", z.object({ items: z.array(offeredModelSchema) }))).items,
+    }),
+  margins: () => queryOptions({ queryKey: ["margins"], queryFn: () => request(MARGINS, marginsSchema) }),
+  routerSettings: () =>
+    queryOptions({
+      queryKey: ["router-settings"],
+      queryFn: () => request("/router/settings", routerSettingsSchema),
+    }),
   overview: () =>
     queryOptions({ queryKey: ["overview"], queryFn: () => request("/loom/api/admin/overview", overviewSchema) }),
   users: (filter: { page: number; search?: string; show: "all" | "low" | "unlimited" }) =>
@@ -421,6 +461,10 @@ export const actions = {
     tpm_limit: number | null;
     duration?: string;
   }) => request("/key/update", anything, { method: "POST", body: key }),
+  updateOwnKey: (
+    token: string,
+    change: { key_alias: string; models: string[]; max_budget: number | null; duration?: string },
+  ) => request(`/loom/api/me/keys/${encodeURIComponent(token)}`, anything, { method: "PATCH", body: change }),
   updateUser: (user: {
     user_id: string;
     password?: string;
@@ -470,6 +514,30 @@ export const actions = {
     );
     if (status !== "success") throw new Error(errorMessage(result.error));
   },
+  /** Replaces every margin, so pass on the ones that stay. */
+  saveMargins: (margins: Record<string, Margin>) =>
+    request(MARGINS, anything, {
+      method: "PATCH",
+      body: Object.fromEntries(
+        Object.entries(margins).map(([name, margin]) => [name, margin.fixed_amount ? margin : margin.percentage]),
+      ),
+    }),
+  saveFallback: (model: string, fallback_models: string[]) =>
+    request("/fallback", anything, { method: "POST", body: { model, fallback_models, fallback_type: "general" } }),
+  deleteFallback: (model: string) =>
+    request(`/fallback/${encodeURIComponent(model)}`, anything, {
+      method: "DELETE",
+      query: { fallback_type: "general" },
+    }),
+  saveRouterSettings: (router_settings: Record<string, string | number>) =>
+    request("/config/update", anything, { method: "POST", body: { router_settings } }),
+  /** Charged to the signed-in user like any other request. */
+  chat: (model: string, messages: readonly ChatMessage[], signal: AbortSignal) =>
+    stream("/v1/chat/completions", chatChunkSchema, {
+      method: "POST",
+      body: { model, messages, stream: true, stream_options: { include_usage: true } },
+      signal,
+    }),
   refuseUnpriced: (enabled: boolean) => request(REFUSE_UNPRICED, anything, { method: "PATCH", body: { enabled } }),
   deleteModel: (id: string) => request("/model/delete", anything, { method: "POST", body: { id } }),
 };

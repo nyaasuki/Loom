@@ -4,7 +4,7 @@ from typing import Annotated, Final, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from loom_server import balance, pricing, redeem, registration, settings, upstream
+from loom_server import balance, keys, pricing, redeem, registration, settings, upstream
 from loom_server.upstream import Row, call_as, require_admin
 
 router: Final = APIRouter(prefix="/loom/api", tags=["loom"])
@@ -104,6 +104,19 @@ async def my_ledger(
 async def redeem_code(caller: Caller, body: Code) -> Row:
     entry: Final = await redeem.redeem(str(caller["user_id"]), body.code)
     return {"amount": entry["amount"], "balance_after": entry["balance_after"]}
+
+
+@router.get("/me/models")
+async def my_models(request: Request, _: Caller) -> Row:
+    """LiteLLM's list shows what a model costs the operator. Users need the price they are billed."""
+    groups: Final = (await call_as(request, "GET", "/model_group/info")).json()["data"]
+    return {"items": tuple(pricing.offered_model(group) for group in groups)}
+
+
+@router.patch("/me/keys/{token}")
+async def change_my_key(request: Request, caller: Caller, token: str, change: keys.KeyChange) -> Row:
+    await keys.change_own_key(request, str(caller["user_id"]), token, change)
+    return {"token": token}
 
 
 @router.get("/registration")

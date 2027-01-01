@@ -69,7 +69,7 @@ export function ModelAccessField({
   allowNone?: boolean;
   onChange: (value: ModelAccess) => void;
 }) {
-  const available = useQuery(queries.modelGroups()).data?.data.map((model) => model.model_group) ?? [];
+  const available = useQuery(queries.offeredModels()).data?.map((model) => model.name) ?? [];
   const names = [...new Set([...available, ...value.models])];
   return (
     <fieldset>
