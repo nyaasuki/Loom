@@ -1,0 +1,273 @@
+/**
+ * Walks both consoles against a running proxy: a new user is created, credited, signs in, makes a key, spends,
+ * runs out of balance and is refused. An administrator edits the user, the key and a model. Run it after every LiteLLM upgrade.
+ *
+ *   LOOM_URL=http://localhost:4000 LOOM_ADMIN_USER=... LOOM_ADMIN_PASSWORD=... LOOM_TEST_MODEL=... npm run test:browser
+ *
+ * LOOM_TEST_MODEL must have a price. Point it at a mocked model to avoid provider charges.
+ * Set LOOM_SCREENSHOTS to a directory to keep a picture of every page.
+ */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+const url = process.env.LOOM_URL ?? "http://localhost:4000";
+const adminUser = process.env.LOOM_ADMIN_USER ?? "admin";
+const adminPassword = process.env.LOOM_ADMIN_PASSWORD;
+const model = process.env.LOOM_TEST_MODEL;
+const shots = process.env.LOOM_SCREENSHOTS;
+assert(adminPassword && model, "Set LOOM_ADMIN_PASSWORD and LOOM_TEST_MODEL");
+
+const email = `loom-e2e-${Date.now()}@example.com`;
+const ownPassword = `Own-${crypto.randomUUID()}`;
+const alias = `loom-e2e-${Date.now()}`;
+const problems = [];
+let expectedFailure = false;
+
+const browser = await chromium.launch();
+
+async function openPage(options = {}) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 860 },
+    deviceScaleFactor: shots ? 2 : 1,
+    locale: "zh-CN",
+    ...options,
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  page.on("response", (response) => {
+    if (response.status() >= 400 && !expectedFailure) problems.push(`${response.status()} ${response.url()}`);
+  });
+  return page;
+}
+
+async function visit(page, name, path) {
+  await page.goto(`${url}/loom${path}`);
+  await page.waitForLoadState("networkidle");
+  assert.equal(await page.getByText("加载失败").count(), 0, `${path} failed to load`);
+  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+}
+
+async function signIn(page, user, password) {
+  await page.goto(`${url}/loom/login`);
+  await page.getByLabel("邮箱或管理员用户名").fill(user);
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录" }).click();
+}
+
+const chat = (key) =>
+  fetch(`${url}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }] }),
+  });
+
+async function changeBalance(page, action, amount) {
+  const row = page.getByRole("row", { name: email });
+  await row.getByRole("button", { name: "调整余额" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("group", { name: "操作" }).getByRole("button", { name: action }).click();
+  if (amount) await dialog.getByLabel("金额（美元）").fill(amount);
+  await dialog.locator("button[type=submit]").click();
+  await dialog.waitFor({ state: "detached" });
+}
+
+/** Opens a row's dialog, lets the caller fill it in, and saves. */
+async function edit(page, row, fill) {
+  await page.getByRole("row", { name: row }).getByRole("button", { name: "编辑" }).click();
+  const dialog = page.getByRole("dialog");
+  await fill(dialog);
+  await dialog.locator("button[type=submit]").click();
+  await dialog.waitFor({ state: "detached" });
+}
+
+async function changeModel(page) {
+  const name = `loom-e2e-model-${Date.now()}`;
+  const row = page.getByRole("row", { name });
+  await visit(page, "admin-models", "/admin/models");
+  await page.getByRole("button", { name: "添加模型" }).click();
+  await page.getByLabel("名称", { exact: true }).fill(name);
+  await page.getByLabel("供应商模型").fill("openai/gpt-4o");
+  await page.getByLabel("供应商密钥").fill("not-a-real-key");
+  await page.getByLabel("接口地址（可选）").fill("http://127.0.0.1:9/v1");
+  await page.getByRole("dialog").locator("button[type=submit]").click();
+  await row.waitFor();
+
+  await edit(page, name, async (dialog) => {
+    await dialog.getByRole("button", { name: "单独定价" }).click();
+    await dialog.getByLabel("输入").fill("7");
+    await dialog.getByLabel("输出").fill("9");
+  });
+  await row.getByText("单独定价").waitFor();
+  await row.getByText("$7", { exact: true }).waitFor();
+  await edit(page, name, (dialog) => dialog.getByRole("button", { name: "跟随价格同步" }).click());
+  await row.getByText("单独定价").waitFor({ state: "detached" });
+
+  await row.getByRole("button", { name: "停用" }).click();
+  await row.getByText("已停用").waitFor();
+  await row.getByRole("button", { name: "启用" }).click();
+  await row.getByText("已停用").waitFor({ state: "detached" });
+
+  await row.getByRole("button", { name: "测试" }).click();
+  await page.getByText(`“${name}”连接失败`).waitFor({ timeout: 60_000 });
+  await page.getByRole("button", { name: "关闭" }).click();
+  await row.getByRole("button", { name: "删除" }).click();
+  await page.getByRole("dialog").locator("button[type=submit]").click();
+  await row.waitFor({ state: "detached" });
+}
+
+try {
+  const admin = await openPage();
+  expectedFailure = true;
+  await signIn(admin, adminUser, "wrong");
+  await admin.getByText("账号或密码不正确。").waitFor();
+  expectedFailure = false;
+  await signIn(admin, adminUser, adminPassword);
+  await admin.waitForURL("**/loom/admin");
+
+  await visit(admin, "admin-users", "/admin/users");
+  await admin.getByRole("button", { name: "新建用户" }).click();
+  const create = admin.getByRole("dialog");
+  await create.getByLabel("邮箱").fill(email);
+  await create.getByLabel("初始余额（美元）").fill("5");
+  const firstPassword = await create.getByLabel("初始密码").inputValue();
+  if (shots) await admin.screenshot({ path: join(shots, "admin-create-user.png") });
+  await create.locator("button[type=submit]").click();
+  await admin.getByText("把登录信息发给用户").waitFor();
+  await admin.getByRole("button", { name: "完成" }).click();
+  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
+  await admin.getByRole("row", { name: email }).getByText("$5.00").waitFor();
+
+  await edit(admin, email, async (dialog) => {
+    await dialog.getByLabel("名称").fill("测试用户");
+    await dialog.getByLabel("每分钟请求数").fill("500");
+    await dialog.getByRole("button", { name: "指定模型" }).click();
+    await dialog.getByRole("checkbox", { name: model, exact: true }).check();
+  });
+  await admin.getByRole("row", { name: email }).getByText("测试用户").waitFor();
+
+  const user = await openPage();
+  await signIn(user, email, firstPassword);
+  await user.waitForURL("**/loom/password");
+  await user.getByLabel("当前密码").fill(firstPassword);
+  await user.getByLabel("新密码", { exact: true }).fill(ownPassword);
+  await user.getByLabel("再次输入新密码").fill(ownPassword);
+  await user.getByRole("button", { name: "修改密码" }).click();
+  await user.waitForURL("**/loom/login");
+  await signIn(user, email, ownPassword);
+  await user.getByText("可用余额").waitFor();
+
+  await visit(user, "user-keys-empty", "/keys");
+  await user.getByRole("button", { name: "创建密钥" }).first().click();
+  await user.getByLabel("名称").fill(alias);
+  await user.getByRole("dialog").locator("button[type=submit]").click();
+  await user.getByText("密钥已创建").waitFor();
+  const key = await user.getByRole("dialog").locator("code").first().innerText();
+  await user.getByRole("button", { name: "我已保存" }).click();
+  await user.getByRole("row", { name: alias }).waitFor();
+
+  assert.equal((await chat(key)).status, 200, "a funded user can call the model");
+
+  for (const [name, path] of [
+    ["user-overview", "/"],
+    ["user-keys", "/keys"],
+    ["user-models", "/models"],
+    ["user-usage", "/usage"],
+    ["user-ledger", "/ledger"],
+    ["user-account", "/account"],
+  ]) {
+    await visit(user, name, path);
+  }
+  await user.goto(`${url}/loom/admin`);
+  await user.waitForURL("**/loom/");
+
+  await visit(admin, "admin-keys", "/admin/keys");
+  await admin.getByRole("searchbox").fill(alias);
+  await edit(admin, alias, async (dialog) => {
+    await dialog.locator("option:checked", { hasText: email }).waitFor({ state: "attached" });
+    await dialog.getByLabel("花费上限（美元）").fill("3");
+    await dialog.getByLabel("有效期").selectOption("30d");
+  });
+  await admin.getByRole("row", { name: alias }).getByText("$3.00").waitFor();
+  assert.equal((await chat(key)).status, 200, "an edited key still works");
+  await changeModel(admin);
+
+  await visit(admin, "admin-users", "/admin/users");
+  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
+  await admin.getByRole("checkbox", { name: `选择 ${email}` }).check();
+  await admin.getByRole("button", { name: "给选中的 1 人充值" }).click();
+  await admin.getByLabel("每人金额（美元）").fill("2");
+  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  await admin.getByText("已给 1 人充值").waitFor();
+  await changeBalance(admin, "扣减", "6.9");
+  await admin.getByRole("row", { name: email }).getByText("不足").waitFor();
+  assert.equal(await admin.getByRole("row", { name: email }).getByText("$5.00").count(), 0, "spend is deducted");
+  await changeBalance(admin, "充值", "1");
+  expectedFailure = true;
+  await admin.getByRole("row", { name: email }).getByRole("button", { name: "调整余额" }).click();
+  await admin.getByRole("group", { name: "操作" }).getByRole("button", { name: "扣减" }).click();
+  await admin.getByLabel("金额（美元）").fill("100");
+  await admin.getByRole("dialog").locator("button[type=submit]").click();
+  await admin.getByText("扣减金额超过了可用余额。").waitFor();
+  expectedFailure = false;
+  await admin.getByRole("button", { name: "取消" }).click();
+
+  await changeBalance(admin, "清零");
+  const refused = await chat(key);
+  assert(refused.status >= 400, `a user without balance is refused, got ${refused.status}`);
+  await visit(user, "user-overview-empty", "/");
+  await user.getByText("余额已用完").waitFor();
+
+  const details = user
+    .getByRole("row", { name: alias })
+    .filter({ has: user.getByRole("cell", { name: "失败", exact: true }) })
+    .getByRole("button", { name: "详情" })
+    .first();
+  // LiteLLM writes its request log in batches, so the refusal shows up after a few seconds.
+  for (let attempt = 0; attempt < 10 && !(await details.isVisible()); attempt++) {
+    await user.waitForTimeout(attempt && 3_000);
+    await visit(user, "user-usage-failed", "/usage");
+    await user.getByRole("combobox", { name: "状态" }).selectOption("failed");
+    await user.getByRole("searchbox", { name: "密钥名称" }).fill(alias);
+    await user.waitForLoadState("networkidle");
+  }
+  await details.click();
+  await user.getByText("失败原因").waitFor();
+  if (shots) await user.screenshot({ path: join(shots, "user-request-detail.png") });
+  await user.getByRole("button", { name: "关闭" }).click();
+
+  await user.goto(`${url}/loom/ledger`);
+  await user.getByRole("combobox", { name: "类型" }).selectOption("topup");
+  await user.getByRole("cell", { name: "清零" }).waitFor({ state: "detached" });
+  const download = user.waitForEvent("download");
+  await user.getByRole("button", { name: "导出 CSV" }).click();
+  const exported = await readFile(await (await download).path(), "utf8");
+  assert.equal(exported.split("\r\n").length, 4, "the header and three credits are exported");
+
+  for (const [name, path] of [
+    ["admin-overview", "/admin"],
+    ["admin-prices", "/admin/prices"],
+    ["admin-logs", "/admin/logs"],
+    ["admin-ledger", "/admin/ledger"],
+  ]) {
+    await visit(admin, name, path);
+  }
+
+  await visit(admin, "admin-users-after", "/admin/users");
+  await admin.getByRole("searchbox", { name: "搜索用户" }).fill(email);
+  await admin.getByRole("row", { name: email }).getByRole("button", { name: "删除" }).click();
+  await admin.getByRole("dialog").getByRole("button", { name: "删除用户" }).click();
+  await admin.getByText("没有符合条件的用户。").waitFor();
+  assert((await chat(key)).status >= 400, "a deleted user's key stops working");
+  await user.getByRole("button", { name: "退出登录" }).first().click();
+
+  assert.deepEqual(problems, []);
+  console.log("Both consoles passed");
+} catch (error) {
+  console.error(problems.join("\n"));
+  throw error;
+} finally {
+  await browser.close();
+}

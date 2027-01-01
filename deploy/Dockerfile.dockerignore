@@ -1,0 +1,12 @@
+*
+!deploy/proxy.yaml
+!scripts/apply_upstream.py
+!server/loom_server/
+!upstream/pyproject.toml
+!upstream/litellm/
+!web/
+server/loom_server/static/
+upstream/litellm/rust/
+upstream/litellm/ui/
+web/node_modules/
+**/__pycache__/

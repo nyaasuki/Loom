@@ -1,0 +1,9 @@
+node_modules/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+/deploy/.env
+/server/loom_server/static/
+/server/dist/
+/server/uv.lock

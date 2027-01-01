@@ -1,0 +1,8 @@
+target-version = "py311"
+line-length = 120
+extend-exclude = ["upstream"]
+src = ["server", "scripts"]
+
+[lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["B008"]
