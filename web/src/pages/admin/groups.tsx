@@ -1,18 +1,18 @@
 /** Groups: what users choose, what it costs them, and which channels stand behind it. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import { useSortable } from "@/components/sortable.ts";
 import { SureButton } from "@/components/sure-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { field } from "@/dots/field.ts";
 import { Glyph } from "@/dots/glyph.tsx";
 import { Stage } from "@/dots/stage.tsx";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Channel, type Group, queries, type Tag } from "@/lib/data";
 import { count } from "@/lib/format";
-import { covers, move, words } from "@/lib/groups.ts";
+import { covers, words } from "@/lib/groups.ts";
 import { groupMap } from "@/pictures/map.tsx";
 import { Badge, Page, Panel } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
@@ -97,29 +97,6 @@ function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly 
   );
 }
 
-/** Rows glide to their new places when the order changes. */
-function useGlide(order: string) {
-  const list = useRef<HTMLUListElement>(null);
-  const before = useRef(new Map<string, number>());
-  useLayoutEffect(() => {
-    const now = new Map<string, number>();
-    for (const row of list.current?.children ?? []) {
-      const { id } = (row as HTMLElement).dataset;
-      if (!id) continue;
-      const top = (row as HTMLElement).offsetTop;
-      now.set(id, top);
-      const last = before.current.get(id);
-      if (last !== undefined && last !== top && !field.calm)
-        row.animate([{ translate: `0 ${last - top}px` }, { translate: "0 0" }], {
-          duration: 480,
-          easing: "cubic-bezier(.16,1,.3,1)",
-        });
-    }
-    before.current = now;
-  }, [order]);
-  return list;
-}
-
 function Rows({
   groups,
   channels,
@@ -133,7 +110,7 @@ function Rows({
   const toast = useToast();
   const work = useQuery(queries.groupWork("all", undefined)).data;
   const fail = (problem: Error) => toast(`操作失败：${problem.message}`);
-  const order = useMutation({
+  const saveOrder = useMutation({
     scope: { id: "group-order" }, // One after another, so that the last order is the one that stays.
     mutationFn: (ids: readonly string[]) => actions.orderGroups(ids),
     onError: fail,
@@ -144,89 +121,91 @@ function Rows({
     onError: fail,
     onSettled: () => client.invalidateQueries(),
   });
-  const ids = order.isPending ? order.variables : groups.map((group) => group.id);
-  const sorted = ids.flatMap((id) => groups.find((group) => group.id === id) ?? []);
-  const list = useGlide(ids.join());
+  const { list, order, handle } = useSortable(
+    groups.map((group) => group.id),
+    saveOrder.mutateAsync,
+  );
+  const sorted = order.flatMap((id) => groups.find((group) => group.id === id) ?? []);
   return (
-    <ul ref={list}>
-      {sorted.map((stored, index) => {
-        const group = save.isPending && save.variables.id === stored.id ? save.variables : stored;
-        const names = group.channels.map((id) => channels?.find((channel) => channel.id === id)?.name ?? "未知渠道");
-        const done = work?.find((item) => item.group === group.id);
-        const flip = (name: "selectable" | "automatic", text: string) => (
-          <label className="flex items-center gap-2.5 text-sm">
-            <Switch
-              checked={group[name]}
-              disabled={save.isPending}
-              aria-label={`${text}：${group.name}`}
-              onCheckedChange={(on) => save.mutate({ ...stored, [name]: on })}
-            />
-            {text}
-          </label>
-        );
-        return (
-          <li
-            key={group.id}
-            data-id={group.id}
-            aria-label={group.name}
-            className="grid min-h-[92px] grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 border-t py-3.5 leading-snug lg:grid-cols-[40px_minmax(0,1.3fr)_84px_minmax(0,1.3fr)_auto_auto]"
-          >
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-10"
-              aria-label={`${group.name} 上移`}
-              disabled={index === 0 || order.isPending}
-              onClick={() =>
-                order.mutate(
-                  move(
-                    groups.map(({ id }) => id),
-                    index,
-                    index - 1,
-                  ),
-                )
-              }
+    <section aria-label="分组的顺序">
+      {groups.length > 1 ? (
+        <p className="text-muted-foreground mb-4 max-w-[64ch]">
+          没有自己选分组的密钥，从上往下使用打开了“参与自动”的分组。拖动左边的点可以换顺序。
+        </p>
+      ) : null}
+      <ul ref={list}>
+        {sorted.map((stored, index) => {
+          const group = save.isPending && save.variables.id === stored.id ? save.variables : stored;
+          const names = group.channels.map((id) => channels?.find((channel) => channel.id === id)?.name ?? "未知渠道");
+          const done = work?.find((item) => item.group === group.id);
+          const flip = (name: "selectable" | "automatic", text: string) => (
+            <label className="flex items-center gap-2.5 text-sm">
+              <Switch
+                checked={group[name]}
+                disabled={save.isPending}
+                aria-label={`${text}：${group.name}`}
+                onCheckedChange={(on) => save.mutate({ ...stored, [name]: on })}
+              />
+              {text}
+            </label>
+          );
+          return (
+            <li
+              key={group.id}
+              data-id={group.id}
+              aria-label={group.name}
+              className="grid min-h-[92px] grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 border-t py-3.5 leading-snug data-held:bg-card data-held:relative data-held:z-10 data-held:rounded-[18px] data-held:border-transparent data-held:shadow-[0_0_0_10px_var(--card),0_14px_44px_10px_rgb(20_20_19/0.16)] lg:grid-cols-[40px_minmax(0,1.3fr)_84px_minmax(0,1.3fr)_auto_auto]"
             >
-              <Glyph mark="up" size={15} />
-            </Button>
-            <div className={cn("flex min-w-0 items-center gap-3.5", !group.enabled && "opacity-50")}>
-              <Icon icon={group.icon} name={group.name} size="lg" />
-              <span className="min-w-0">
-                <b className="block truncate font-semibold">{group.name}</b>
-                <span className="text-muted-foreground block truncate text-sm">{group.note || "没有说明"}</span>
-              </span>
-            </div>
-            <b className="text-brand text-[19px] font-semibold max-lg:text-right">{ratioText(group.ratio)}</b>
-            <div className="min-w-0 max-lg:col-span-3">
-              <span className="flex flex-wrap items-center gap-1.5">
-                {group.enabled ? null : <Badge tone="bad">已停用</Badge>}
-                {done?.down ? <Badge tone="bad">现在连不上</Badge> : null}
-                <Tags tags={group.tags} />
-              </span>
-              <span className={cn("block truncate text-sm", names.length > 0 && "text-muted-foreground")}>
-                {names.length > 0 ? names.join("，") : <Badge tone="warn">还没有渠道</Badge>}
-              </span>
-              {done ? (
-                <span className="text-muted-foreground block text-sm">近 7 天回答 {count(done.answered)} 次</span>
-              ) : null}
-            </div>
-            <div className="flex gap-x-5 gap-y-2 max-lg:col-span-2 lg:flex-col">
-              {flip("selectable", "允许用户选")}
-              {flip("automatic", "参与自动")}
-            </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-label={`设置 ${group.name}`}
-              className="max-lg:col-start-3 max-lg:justify-self-end"
-              onClick={() => onOpen({ group: stored })}
-            >
-              设置
-            </Button>
-          </li>
-        );
-      })}
-    </ul>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-10 cursor-grab touch-none active:cursor-grabbing"
+                aria-label={`${group.name}，第 ${index + 1} 个，拖动或按上下方向键换顺序`}
+                title="拖动换顺序"
+                disabled={groups.length < 2}
+                {...handle(group.id)}
+              >
+                <Glyph mark="grip" size={17} />
+              </Button>
+              <div className={cn("flex min-w-0 items-center gap-3.5", !group.enabled && "opacity-50")}>
+                <Icon icon={group.icon} name={group.name} size="lg" />
+                <span className="min-w-0">
+                  <b className="block truncate font-semibold">{group.name}</b>
+                  <span className="text-muted-foreground block truncate text-sm">{group.note || "没有说明"}</span>
+                </span>
+              </div>
+              <b className="text-brand text-[19px] font-semibold max-lg:text-right">{ratioText(group.ratio)}</b>
+              <div className="min-w-0 max-lg:col-span-3">
+                <span className="flex flex-wrap items-center gap-1.5">
+                  {group.enabled ? null : <Badge tone="bad">已停用</Badge>}
+                  {done?.down ? <Badge tone="bad">现在连不上</Badge> : null}
+                  <Tags tags={group.tags} />
+                </span>
+                <span className={cn("block truncate text-sm", names.length > 0 && "text-muted-foreground")}>
+                  {names.length > 0 ? names.join("，") : <Badge tone="warn">还没有渠道</Badge>}
+                </span>
+                {done ? (
+                  <span className="text-muted-foreground block text-sm">近 7 天回答 {count(done.answered)} 次</span>
+                ) : null}
+              </div>
+              <div className="flex gap-x-5 gap-y-2 max-lg:col-span-2 lg:flex-col">
+                {flip("selectable", "允许用户选")}
+                {flip("automatic", "参与自动")}
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={`设置 ${group.name}`}
+                className="max-lg:col-start-3 max-lg:justify-self-end"
+                onClick={() => onOpen({ group: stored })}
+              >
+                设置
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

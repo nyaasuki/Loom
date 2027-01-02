@@ -10,6 +10,19 @@ export function move<T>(items: readonly T[], from: number, to: number): T[] {
   return [...rest.slice(0, to), item, ...rest.slice(to)];
 }
 
+/** Where a row lands that is dragged by so many pixels: past every row that its leading edge is halfway over. */
+export function landing(rows: readonly { top: number; height: number }[], from: number, by: number): number {
+  const own = rows[from];
+  if (!own) return from;
+  const middle = ({ top, height }: { top: number; height: number }) => top + height / 2;
+  if (by < 0) {
+    const first = rows.findIndex((row) => middle(row) > own.top + by);
+    return first < 0 ? from : Math.min(first, from);
+  }
+  const past = rows.filter((row, index) => index > from && middle(row) < own.top + own.height + by);
+  return from + past.length;
+}
+
 /** Tags held by two or more of the chosen groups. Only those leave something to order. */
 export function sharedTags(choice: GroupChoice, groups: readonly Tagged[]): string[] {
   const chosen = groups.filter((group) => choice.groups.includes(group.id));
