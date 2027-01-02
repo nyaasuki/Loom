@@ -40,6 +40,12 @@ export const providerOptions = [
 export const providerText = (code: string | null): string =>
   known.find(([other]) => other === code)?.[1] ?? code ?? "未知供应商";
 
+export const RELAY_TEXT = "OpenAI 兼容接口";
+
+/** A channel that speaks OpenAI's language at another address is not OpenAI. */
+export const sourceText = (provider: string | null, address: string | null): string =>
+  provider === "openai" && address && !address.includes("//api.openai.com") ? RELAY_TEXT : providerText(provider);
+
 /** A row of the price table without the maker in front, which the name tells anyway. */
 export const officialName = (row: string) => row.slice(row.indexOf("/") + 1);
 

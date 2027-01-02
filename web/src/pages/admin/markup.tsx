@@ -8,12 +8,12 @@ import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/components/ui/toast";
 import { Stage } from "@/dots/stage.tsx";
 import { cn } from "@/lib/cn.ts";
-import { actions, type Margin, type Model, queries } from "@/lib/data";
-import { money } from "@/lib/format";
+import { actions, type Channel, type Margin, type Model, queries } from "@/lib/data";
+import { count, money } from "@/lib/format";
 import { coins } from "@/pictures/coins.ts";
 import { Notice, Page } from "@/ui/basics";
 import { Loading, LoadError } from "@/ui/table";
-import { providerText } from "./providers.ts";
+import { providerText, RELAY_TEXT, sourceText } from "./providers.ts";
 
 const DEFAULT = "global";
 /** LiteLLM keeps a surcharge for its own customer feature in the same map. */
@@ -44,14 +44,16 @@ const isWrong = ({ percent, fee }: Row) =>
 export function MarkupPage() {
   const margins = useQuery(queries.margins());
   const models = useQuery(queries.models());
-  const error = margins.error ?? models.error;
-  if (margins.data && models.data)
+  const channels = useQuery(queries.channels());
+  const error = margins.error ?? models.error ?? channels.error;
+  if (margins.data && models.data && channels.data)
     return (
       <Markup
         key={JSON.stringify(margins.data.values)}
         values={margins.data.values}
         editable={margins.data.editable}
         models={models.data}
+        channels={channels.data}
       />
     );
   return (
@@ -61,7 +63,17 @@ export function MarkupPage() {
   );
 }
 
-function Markup({ values, editable, models }: { values: Margins; editable: boolean; models: readonly Model[] }) {
+function Markup({
+  values,
+  editable,
+  models,
+  channels,
+}: {
+  values: Margins;
+  editable: boolean;
+  models: readonly Model[];
+  channels: readonly Channel[];
+}) {
   const client = useQueryClient();
   const toast = useToast();
   const saved = useMemo(() => draftOf(values), [values]);
@@ -88,11 +100,14 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
     },
     onError: (error) => toast(`没有保存：${error.message}`),
   });
+  // Relays are billed as OpenAI, so one markup holds for both.
+  const relays = channels.some((channel) => sourceText(channel.provider, channel.address) === RELAY_TEXT);
+  const labelOf = (name: string) => (name === "openai" && relays ? "OpenAI 和兼容接口" : providerText(name));
   const row = draft[shown] ?? draft[DEFAULT]!;
   const extra = Math.max(-100, Number(row.percent) || 0) / 100;
   const fee = Math.max(0, Number(row.fee) || 0);
   const draw = useMemo(() => coins(extra), [extra]);
-  const title = `${shown === DEFAULT ? "" : `${providerText(shown)} 的`}官方价 $1，用户付 ${money(1 + extra)}。`;
+  const title = `${shown === DEFAULT ? "" : `${labelOf(shown)} 的`}官方价 $1，用户付 ${money(1 + extra)}。`;
   const lead = `${fee > 0 ? `每次请求再加 ${money(fee)}。` : ""}实际扣款再乘分组倍率。`;
   const change = (name: string, next: Row) => {
     setShown(name);
@@ -113,8 +128,13 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
         {[DEFAULT, ...providers].map((name) => {
           const own = draft[name];
           const value = own ?? draft[DEFAULT]!;
-          const label = name === DEFAULT ? "默认" : providerText(name);
-          const names = [...new Set(models.filter((model) => model.provider === name).map((model) => model.name))];
+          const label = name === DEFAULT ? "默认" : labelOf(name);
+          const billed = models.filter((model) => model.provider === name);
+          const sources = channels.filter((channel) => billed.some((model) => model.channel === channel.id));
+          const from = [
+            ...sources.map((channel) => channel.name),
+            ...(billed.some((model) => !model.channel) ? ["未归入渠道"] : []),
+          ].join("、");
           const shared = { type: "number", step: "any", disabled: !editable } as const;
           return (
             <li
@@ -127,7 +147,11 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
               <div className="min-w-0">
                 <b className="block font-semibold">{label}</b>
                 <span className="text-muted-foreground block truncate text-sm">
-                  {name === DEFAULT ? "未单独设置的供应商" : names.join("，") || "没有模型"}
+                  {name === DEFAULT
+                    ? "未单独设置的供应商"
+                    : billed.length > 0
+                      ? `${count(billed.length)} 个模型，渠道：${from}`
+                      : "没有模型"}
                 </span>
               </div>
               <Slider
@@ -194,7 +218,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
           text={
             wrong
               ? "加价范围 -100% 到 1000%，每次加收不能小于 0"
-              : `改了${changed.map((name) => (name === DEFAULT ? "默认" : ` ${providerText(name)} `)).join("、")}加价`
+              : `改了${changed.map((name) => (name === DEFAULT ? "默认" : ` ${labelOf(name)} `)).join("、")}加价`
           }
           busy={save.isPending}
           disabled={wrong}

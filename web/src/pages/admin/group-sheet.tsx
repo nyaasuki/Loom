@@ -10,13 +10,13 @@ import { useToast } from "@/components/ui/toast";
 import { halftone } from "@/dots/halftone.ts";
 import { actions, type Channel, type Group, queries, type Tag } from "@/lib/data";
 import { count, money } from "@/lib/format";
+import { workingModels } from "@/lib/serving.ts";
 import { fieldLegend, Notice, TextField } from "@/ui/basics";
 import { FormDialog } from "@/ui/dialog";
 import { Icon, IconField } from "@/ui/icon";
 import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
 import { ratioText } from "../group-parts";
 import { iconAt } from "./channel-sheet";
-import { providerText } from "./providers.ts";
 
 /** The icon on the left and what it costs on the right. */
 function useGroupArt(icon: string, name: string, ratio: number): Art {
@@ -86,7 +86,15 @@ export function GroupSheet({
     event.preventDefault();
     add();
   };
-  const marked = 1 + (margin?.percentage ?? 0);
+  // Channels of different providers can have different markups, and the default is for a group that has no models yet.
+  const markups = channels
+    .filter((channel) => behind.includes(channel.id))
+    .flatMap(workingModels)
+    .map((m) => m.markup);
+  const factors = markups.length > 0 ? markups.map(({ factor }) => factor) : [1 + (margin?.percentage ?? 0)];
+  const fees = markups.length > 0 ? markups.map(({ fee }) => fee) : [margin?.fixed_amount ?? 0];
+  const [least, marked] = [Math.min(...factors), Math.max(...factors)];
+  const fee = Math.max(...fees) * times;
   return (
     <FormDialog
       title={group ? "设置分组" : "新建分组"}
@@ -164,10 +172,11 @@ export function GroupSheet({
         </div>
         <p className="text-muted-foreground mt-1 text-sm">
           官方价 $1 的请求，
-          {marked === 1
+          {marked === 1 || least !== marked
             ? ""
             : `先${marked > 1 ? "加价" : "降价"} ${Number((Math.abs(marked - 1) * 100).toFixed(2))}%，`}
-          用户付 {money(marked * times)}。
+          用户付 {least === marked ? money(marked * times) : `${money(least * times)} 到 ${money(marked * times)}`}
+          {fee > 0 ? `，每次${least === marked ? "" : "最多"}另加 ${money(fee)}` : ""}。
         </p>
       </fieldset>
       {ratio !== "" && times === 0 ? <Notice tone="warn">倍率为 0，此分组免费。</Notice> : null}
@@ -204,7 +213,11 @@ export function GroupSheet({
             options={channels.map((channel) => ({
               value: channel.id,
               text: channel.name,
-              note: channel.enabled ? providerText(channel.provider) : "已停用",
+              note: !channel.enabled
+                ? "已停用"
+                : workingModels(channel).length > 0
+                  ? `${count(workingModels(channel).length)} 个模型`
+                  : "没有模型",
               icon: <Icon icon={channel.icon} name={channel.name} />,
             }))}
             onChange={setBehind}

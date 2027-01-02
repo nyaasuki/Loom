@@ -13,7 +13,7 @@ import { actions, type Channel, type Health, type Model } from "@/lib/data";
 import { count, spaced, when } from "@/lib/format";
 import { Field, fieldLegend, Notice, TextField } from "@/ui/basics";
 import { FormDialog, SheetForm } from "@/ui/dialog";
-import { officialName, providerText } from "./providers.ts";
+import { officialName, sourceText } from "./providers.ts";
 
 const useNameArt = (name: string): Art =>
   useCallback((area) => (name ? halftone(name, area, 4.4, "ink") : bigMark(patterns.price, area)), [name]);
@@ -168,7 +168,7 @@ export function ManageModel({
   return (
     <Sheet
       title={model.editable ? "设置模型" : "查看模型"}
-      lead={`${model.name}，来自${home ? spaced(home.name) : `${providerText(model.provider)}，未归入渠道`}`}
+      lead={`${model.name}，来自${home ? spaced(home.name) : `${sourceText(model.provider, model.api_base)}，未归入渠道`}`}
       art={art}
       artHeight={84}
       onClose={onClose}

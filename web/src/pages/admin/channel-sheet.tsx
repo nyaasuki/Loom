@@ -21,7 +21,7 @@ import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
 import { asLimit, limitText } from "../pickers";
 import { PlainPulse, probeText, useProbes } from "./model-parts";
 import { Upstream } from "./channel-upstream";
-import { iconOf, OTHER, providerOptions, providerText, RELAY } from "./providers.ts";
+import { iconOf, OTHER, providerOptions, RELAY, sourceText } from "./providers.ts";
 
 /** An icon as large as the top of the sheet allows. */
 export function useIconArt(icon: string, name: string): Art {
@@ -60,7 +60,7 @@ export function ChannelSheet({
   return (
     <Sheet
       title={channel ? channel.name : "添加渠道"}
-      lead={channel ? providerText(channel.provider) : undefined}
+      lead={channel ? sourceText(channel.provider, channel.address) : undefined}
       art={art}
       artHeight={104}
       onClose={onClose}
@@ -221,7 +221,7 @@ function Rules({
       <div className="grid grid-cols-2 gap-4">
         <TextField
           label="优先级"
-          hint="数字小的优先"
+          hint="同一分组内，数字小的优先"
           type="number"
           min="1"
           max="100"

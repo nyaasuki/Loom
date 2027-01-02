@@ -5,8 +5,21 @@ import { errorMessage, stream, translate } from "./api.ts";
 import { csv } from "./csv.ts";
 import { daysIn, lastDays, money, perMillion } from "./format.ts";
 import { deviceName } from "./device.ts";
-import { covers, landing, lanesOf, move, sharedTags, tagOrder, withLane, without, words } from "./groups.ts";
+import {
+  automaticChoice,
+  covers,
+  landing,
+  lanesOf,
+  move,
+  tagFor,
+  tagOrder,
+  withLane,
+  without,
+  words,
+} from "./groups.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
+import type { Channel, Group } from "./data.ts";
+import { inTurn, shadowOf, workingChannels } from "./serving.ts";
 import { parseSession } from "./session.ts";
 
 const sessionFor = (claims: object) => `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`;
@@ -93,8 +106,6 @@ test("a tag orders its own groups and leaves the others in the general order", (
     { id: "d", tags: ["gpt"] },
   ];
   const choice = { groups: ["a", "b", "c"], tags: { claude: ["c", "gone"] } };
-  assert.deepEqual(sharedTags(choice, groups), ["claude", "gpt"]);
-  assert.deepEqual(sharedTags({ groups: ["b", "d"], tags: {} }, groups), []);
   assert.deepEqual(tagOrder(choice, "claude", groups), ["c", "a", "b"]);
   assert.deepEqual(tagOrder(choice, "gpt", groups), ["a", "c"]);
   assert.deepEqual(without({ groups: ["a", "c"], tags: { claude: ["c"], gpt: ["c", "a"] } }, "c"), {
@@ -103,26 +114,74 @@ test("a tag orders its own groups and leaves the others in the general order", (
   });
 });
 
-test("a key has one line for everything and one for each shared tag", () => {
+test("a key has one line for each tag of its groups and one for other models", () => {
   const groups = [
     { id: "a", tags: ["claude"], automatic: true },
     { id: "b", tags: ["claude"], automatic: false },
     { id: "c", tags: ["gpt"], automatic: true },
   ];
-  assert.deepEqual(lanesOf(null, groups), [{ tag: null, ids: ["a", "c"] }]);
+  assert.deepEqual(lanesOf(automaticChoice(groups), groups), [
+    { tag: "claude", ids: ["a"] },
+    { tag: "gpt", ids: ["c"] },
+    { tag: null, ids: ["a", "c"] },
+  ]);
   const choice = { groups: ["a", "b", "c"], tags: { claude: ["b"] } };
   assert.deepEqual(lanesOf(choice, groups), [
-    { tag: null, ids: ["a", "b", "c"] },
     { tag: "claude", ids: ["b", "a"] },
+    { tag: "gpt", ids: ["c"] },
+    { tag: null, ids: ["a", "b", "c"] },
   ]);
   assert.deepEqual(withLane(choice, { tag: null, ids: ["c", "a"] }), { groups: ["c", "a"], tags: {} });
   assert.deepEqual(withLane(choice, { tag: "claude", ids: ["a", "b"] }), {
     groups: ["a", "b", "c"],
     tags: { claude: ["a", "b"] },
   });
-  assert.deepEqual(withLane(null, { tag: null, ids: ["b"] }), { groups: ["b"], tags: {} });
+  assert.deepEqual(
+    withLane(automaticChoice(groups), { tag: "claude", ids: ["a"] }),
+    { groups: ["a", "c"], tags: { claude: ["a"] } },
+    "ordering one tag keeps the groups of the others",
+  );
+  const tags = [
+    { name: "claude", keywords: ["claude", "opus"] },
+    { name: "gpt", keywords: ["gpt"] },
+  ];
+  const lanes = lanesOf(choice, groups);
+  assert.equal(tagFor("Opus-5", choice, lanes, tags), "claude");
+  assert.equal(tagFor("llama-5", choice, lanes, tags), null);
+  assert.equal(tagFor("gpt-opus", choice, lanes, tags.toReversed()), "claude", "a tag with its own order comes first");
+  assert.deepEqual(lanesOf({ groups: ["a"], tags: {} }, groups)[1], { tag: "gpt", ids: [] }, "an unused tag is shown");
+  const off = [...groups, { id: "d", tags: ["glm"], automatic: true, enabled: false }];
+  assert.deepEqual(lanesOf(automaticChoice(off), off), lanesOf(automaticChoice(groups), groups));
   assert.ok(covers(["claude"], "Claude-Opus-5"));
   assert.ok(!covers(["claude"], "gpt-5"));
+});
+
+test("a channel in two groups counts for the first one", () => {
+  const model = (blocked: boolean) => ({ name: "gpt-5", blocked });
+  const channel = (id: string, priority: number, models = [model(false)], enabled = true) =>
+    ({ id, enabled, models, rules: { priority, weight: 100 } }) as unknown as Channel;
+  const group = (id: string, channels: string[], automatic = true) =>
+    ({ id, channels, automatic, enabled: true }) as unknown as Group;
+  const [a, b, empty, off] = [channel("a", 2), channel("b", 1), channel("c", 1, []), channel("d", 1, undefined, false)];
+  const channels = [a, b, empty, off];
+  const groups = [group("first", ["a"]), group("second", ["a", "c", "d"]), group("third", ["a", "b"])];
+  assert.deepEqual(workingChannels(groups[1]!, channels), [a]);
+  assert.equal(shadowOf(groups[1]!, groups, channels)?.id, "first");
+  assert.equal(shadowOf(groups[2]!, groups, channels), null, "the third has a channel of its own");
+  const order = (items: readonly Group[]) => inTurn([b, a], items).map(({ channel, step }) => [channel.id, step]);
+  assert.deepEqual(
+    order(groups),
+    [
+      ["a", 0],
+      ["b", 1],
+    ],
+    "the group comes before the channel's priority",
+  );
+  assert.deepEqual(order([group("x", ["a", "b"])]), [
+    ["b", 0],
+    ["a", 1],
+  ]);
+  assert.deepEqual(order([group("x", ["a"]), group("y", ["b"], false)]), [["a", 0]]);
 });
 
 test("devices are named by browser and system", () => {

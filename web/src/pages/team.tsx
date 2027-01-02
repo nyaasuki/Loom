@@ -143,16 +143,12 @@ function Keys({ team, scope }: { team: TeamDetail; scope: Scope }) {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Key | null>(null);
   const openLine = useGo(scope);
-  const { groups } = useGroups(false);
+  const { groups, tags } = useGroups(false);
   const { data: keys, error } = useQuery(queries.teamKeys(team.id));
   // The picture is drawn again only when what it shows has changed.
   const telling = useMemo(() => tell(team), [team.available, team.full, team.member_count, team.key_count]);
   const items = useLive(scope, 6, (item) => {
-    if (item.key)
-      lightWay(
-        item.key,
-        item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
-      );
+    lightWay(item, keys, groups, tags);
     void client.invalidateQueries({ queryKey: ["teams"] });
   });
   return (

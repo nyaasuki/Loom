@@ -13,6 +13,7 @@ import { cn } from "@/lib/cn.ts";
 import { actions, type Channel, type Group, queries, type Tag } from "@/lib/data";
 import { count } from "@/lib/format";
 import { covers, words } from "@/lib/groups.ts";
+import { shadowOf, workingChannels, workingModels } from "@/lib/serving.ts";
 import { groupMap } from "@/pictures/map.tsx";
 import { Badge, Page, Panel } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
@@ -88,11 +89,13 @@ function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly 
     })),
     behind.map((channel) => ({
       id: channel.id,
-      enabled: channel.enabled,
+      enabled: workingModels(channel).length > 0,
       label: (
         <span className="inline-flex max-w-full items-center gap-2">
           <Icon icon={channel.icon} name={channel.name} size="sm" className="bg-card! max-md:hidden" />
-          <b className={cn("truncate font-semibold", channel.enabled && "text-foreground")}>{channel.name}</b>
+          <b className={cn("truncate font-semibold", workingModels(channel).length > 0 && "text-foreground")}>
+            {channel.name}
+          </b>
         </span>
       ),
     })),
@@ -136,7 +139,15 @@ function Rows({
       <ul ref={list}>
         {sorted.map((stored, index) => {
           const group = save.isPending && save.variables.id === stored.id ? save.variables : stored;
-          const names = group.channels.map((id) => channels?.find((channel) => channel.id === id)?.name ?? "未知渠道");
+          const names = group.channels.map((id) => {
+            const channel = channels?.find((other) => other.id === id);
+            if (!channel) return channels ? "未知渠道" : "";
+            return `${channel.name}${!channel.enabled ? "（已停用）" : workingModels(channel).length === 0 ? "（没有模型）" : ""}`;
+          });
+          const working = channels ? workingChannels(group, channels) : null;
+          const offered = new Set(working?.flatMap((channel) => workingModels(channel).map((model) => model.name)))
+            .size;
+          const shadow = channels ? shadowOf(stored, groups, channels) : null;
           const done = work?.find((item) => item.group === group.id);
           const flip = (name: "selectable" | "automatic", text: string) => (
             <label className="flex items-center gap-2.5 text-sm">
@@ -178,14 +189,27 @@ function Rows({
               <div className="min-w-0 max-lg:col-span-3">
                 <span className="flex flex-wrap items-center gap-1.5">
                   {group.enabled ? null : <Badge tone="bad">已停用</Badge>}
+                  {group.enabled && working?.length === 0 && names.length > 0 ? (
+                    <Badge tone="bad">没有可用模型</Badge>
+                  ) : null}
                   {done?.down ? <Badge tone="bad">现在连不上</Badge> : null}
                   <Tags tags={group.tags} />
                 </span>
                 <span className={cn("block truncate text-sm", names.length > 0 && "text-muted-foreground")}>
                   {names.length > 0 ? names.join("，") : <Badge tone="warn">还没有渠道</Badge>}
                 </span>
-                {done ? (
-                  <span className="text-muted-foreground block text-sm">近 7 天回答 {count(done.answered)} 次</span>
+                {shadow ? (
+                  <span className="text-destructive block text-sm">可用渠道均在 {shadow.name} 中，不能互为备用</span>
+                ) : null}
+                {offered > 0 || done ? (
+                  <span className="text-muted-foreground block text-sm">
+                    {[
+                      offered > 0 ? `${count(offered)} 个模型` : null,
+                      done ? `近 7 天回答 ${count(done.answered)} 次` : null,
+                    ]
+                      .filter(Boolean)
+                      .join("，")}
+                  </span>
                 ) : null}
               </div>
               <div className="flex gap-x-5 gap-y-2 max-lg:col-span-2 lg:flex-col">

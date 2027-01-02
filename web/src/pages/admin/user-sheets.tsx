@@ -14,7 +14,7 @@ import { useAttempt } from "@/lib/attempt.ts";
 import { actions, type Group, queries, type User } from "@/lib/data";
 import { BUILT_IN_ADMIN, count, money } from "@/lib/format";
 import { generatePassword, isStrongPassword } from "@/lib/password.ts";
-import { Field, Notice, TextField } from "@/ui/basics";
+import { Badge, Field, Notice, TextField } from "@/ui/basics";
 import { CloseButton, CopyField, Dialog, FormDialog, SheetForm } from "@/ui/dialog";
 import { Icon } from "@/ui/icon";
 import { PasswordRules } from "../password-form";
@@ -292,6 +292,7 @@ function Groups({ user }: { user: User }) {
           <li key={group.id} className="flex min-h-[68px] items-center gap-3 border-t py-2">
             <Icon icon={group.icon} name={group.name} />
             <b className="min-w-0 flex-1 truncate font-semibold">{group.name}</b>
+            {group.enabled ? null : <Badge tone="bad">已停用</Badge>}
             <Select
               label={`${group.name} 的权限`}
               className="min-h-11 shrink-0"
