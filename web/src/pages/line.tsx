@@ -97,6 +97,8 @@ function Line({
   const travel = useRef<Travel>(null);
   travel.current ??= new Travel();
   const save = useMutation({
+    // One after another, so that quick changes cannot overtake each other and leave an older line saved.
+    scope: { id: `line-${item.token}` },
     mutationFn: async (next: GroupChoice | null) => {
       if (scope === "all") await actions.setKeyGroups(item.token, next);
       else await actions.changeKey(item, { groups: next });
