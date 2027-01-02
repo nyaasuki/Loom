@@ -187,16 +187,35 @@ async function waitForRequest(page, name, path, found) {
   await found.first().click();
 }
 
+/** Connects a channel whose provider cannot list its models, and puts it into a new group. */
+async function addChannel(page, { channel, address = "http://127.0.0.1:9/v1", lines, group, ratio = "1" }) {
+  await visit(page, "admin-channels-before", "/admin/channels");
+  const dialog = await open(page, "添加渠道");
+  await dialog.getByLabel("接口地址").fill(address);
+  await dialog.getByLabel("密钥", { exact: true }).fill("not-a-real-key");
+  await dialog.getByLabel("名称（仅管理员可见）").fill(channel);
+  await snap(page, "admin-add-channel");
+  expectedFailure = true;
+  await dialog.locator("button[type=submit]").click();
+  await dialog.getByLabel("手动添加（每行一个）").fill(lines);
+  await snap(page, "admin-add-channel-models");
+  expectedFailure = false;
+  await dialog.locator("button[type=submit]").click();
+  await dialog.getByText("放进哪个分组").waitFor();
+  await dialog.getByRole("button", { name: /^新建分组/ }).click();
+  await dialog.getByLabel("分组名称（用户可见）").fill(group);
+  await dialog.getByLabel("价格倍率，数字").fill(ratio);
+  await snap(page, "admin-add-channel-group");
+  await save(page);
+  await item(page, channel).waitFor();
+}
+
 async function changeModel(page) {
   const name = `loom-e2e-model-${Date.now()}`;
   const row = item(page, name);
+  const channel = `单个模型 ${Date.now()}`;
+  await addChannel(page, { channel, address: "http://127.0.0.1:9/v1", lines: `${name} = gpt-4o`, group: channel });
   await visit(page, "admin-models", "/admin/models");
-  const add = await open(page, "添加模型");
-  await add.getByLabel("名称（调用时使用）").fill(name);
-  await add.getByLabel("供应商模型").fill("openai/gpt-4o");
-  await add.getByLabel("供应商密钥").fill("not-a-real-key");
-  await add.getByLabel("接口地址（可选）").fill("http://127.0.0.1:9/v1");
-  await save(page);
   await row.waitFor();
 
   await open(page, `设置 ${name}`);
@@ -207,9 +226,9 @@ async function changeModel(page) {
   await row.getByText("单独定价").waitFor();
   await row.getByText("输入 $7").waitFor();
   await open(page, `设置 ${name}`);
-  await part(page, "跟随价格同步").click();
+  await part(page, "官方价").click();
   await save(page);
-  await row.getByText("跟随同步").waitFor();
+  await row.getByText("官方价").waitFor();
 
   const working = page.getByRole("switch", { name: `启用 ${name}` });
   for (const on of [false, true]) {
@@ -217,14 +236,32 @@ async function changeModel(page) {
     await page.locator(`[role=switch][aria-label="启用 ${name}"][aria-checked="${on}"]:not(:disabled)`).waitFor();
   }
 
-  await page.getByRole("button", { name: `测试 ${name}` }).click();
-  await row
-    .getByRole("status")
-    .filter({ hasText: /失败|连不上|没通过/ })
-    .waitFor({ timeout: 60_000 });
   await open(page, `设置 ${name}`);
-  await confirm(page, "删除模型");
-  await gone(row);
+  await part(page, "渠道").click();
+  await sheet(page)
+    .getByRole("button", { name: `测试 ${channel}` })
+    .click();
+  await item(sheet(page), channel)
+    .getByText(/失败|连不上|没通过/)
+    .first()
+    .waitFor({ timeout: 60_000 });
+  await close(page);
+
+  // A model of a channel that is switched off says so, instead of looking switched on.
+  await visit(page, "admin-channels-one", "/admin/channels");
+  await page.getByRole("switch", { name: `启用 ${channel}` }).click();
+  await page.locator(`[role=switch][aria-label="启用 ${channel}"][aria-checked="false"]`).waitFor();
+  await visit(page, "admin-models-off", "/admin/models");
+  await row.getByText("渠道已停用").waitFor();
+  assert.equal(await working.count(), 0);
+  await visit(page, "admin-groups-one", "/admin/groups");
+  await item(page, channel).getByText("没有可用模型").waitFor();
+  await open(page, `设置 ${channel}`);
+  await confirm(page, "删除分组");
+  await visit(page, "admin-channels-one", "/admin/channels");
+  await open(page, `设置 ${channel}`);
+  await confirm(page, "删除渠道");
+  await gone(item(page, channel));
 }
 
 /** Marks prices up for everyone, and checks that a user sees the price they pay. */
@@ -236,7 +273,7 @@ async function markUp(admin, user) {
   };
   const before = await price();
   await visit(admin, "admin-markup-before", "/admin/markup");
-  const percent = admin.getByLabel("默认加价，百分比");
+  const percent = admin.getByLabel("其他模型加价，百分比");
   const earlier = await percent.inputValue();
   const setDefault = async (value) => {
     await percent.fill(value);
@@ -259,11 +296,11 @@ async function markUp(admin, user) {
 async function useGroups(admin, user) {
   const stamp = Date.now();
   const name = `loom-e2e-claude-${stamp}`;
-  const [tag, other] = [`claude-${stamp}`, `gpt-${stamp}`];
+  const tag = `标签 ${stamp}`;
   const [cheap, dear, closed] = [`低价 ${stamp}`, `稳定 ${stamp}`, `内部 ${stamp}`];
   const channels = [
-    [`秘密甲 ${stamp}`, "litellm.InternalServerError"],
-    [`秘密乙 ${stamp}`, "pong"],
+    [`秘密甲 ${stamp}`, "litellm.InternalServerError", cheap, "0.5"],
+    [`秘密乙 ${stamp}`, "pong", dear, "3"],
   ];
   await findUser(admin, email);
   await manage(admin, person);
@@ -271,59 +308,50 @@ async function useGroups(admin, user) {
   await part(admin, "全部模型").click();
   await save(admin);
 
-  await visit(admin, "admin-channels-before", "/admin/channels");
-  for (const [channel, answer] of channels) {
-    const dialog = await open(admin, "添加渠道");
-    await dialog.getByLabel("名称（仅管理员可见）").fill(channel);
-    await dialog.getByRole("group", { name: "图标" }).getByRole("radio").last().click();
-    await dialog.getByLabel("上传图片").setInputFiles({
-      name: "icon.png",
-      mimeType: "image/png",
-      buffer: await admin.screenshot({ clip: { x: 0, y: 0, width: 200, height: 120 } }),
-    });
-    await dialog.getByText("已转成点阵").waitFor();
-    await dialog.getByLabel("供应商密钥").fill("not-a-real-key");
-    await snap(admin, "admin-add-channel");
-    await dialog.locator("button[type=submit]").click();
-    // Its models follow in the same place.
-    const lines = dialog.getByLabel("手动添加（每行一个）");
-    await lines.or(item(admin, channel)).first().waitFor();
-    if (!(await lines.isVisible())) await open(admin, `${channel} 的模型`);
-    await lines.fill(`${name} = gpt-4o`);
-    await dialog.locator("button[type=submit]").click();
-    await item(admin, name).waitFor();
-    await snap(admin, "admin-channel-models");
-    await close(admin);
+  // A new tag goes first, so it takes these models from the tag for everything called claude.
+  await visit(admin, "admin-markup-tags", "/admin/markup");
+  const label = await open(admin, "新建标签");
+  await label.getByLabel("名称（用户可见）").fill(tag);
+  await label.getByLabel("模型名称包含").fill(`claude-${stamp}`);
+  await snap(admin, "admin-add-tag");
+  await save(admin);
+  await item(admin, tag).getByText("没有匹配的模型").waitFor();
+
+  for (const [channel, answer, group, ratio] of channels) {
+    await addChannel(admin, { channel, lines: `${name} = gpt-4o`, group, ratio });
     const { items } = await call(admin, "GET", "/loom/api/admin/channels");
     const { id } = items.find((entry) => entry.name === channel).models[0];
     await call(admin, "PATCH", `/model/${id}/update`, { litellm_params: { mock_response: answer } });
   }
+  await visit(admin, "admin-markup-tagged", "/admin/markup");
+  await item(admin, tag).getByText(name).waitFor();
 
   await visit(admin, "admin-groups-before", "/admin/groups");
-  for (const [group, ratio, channel, selectable, brand] of [
-    [cheap, "0.5", channels[0][0], true, "OpenAI"],
-    [dear, "3", channels[1][0], true, "AWS Bedrock"],
-    [closed, "1", channels[1][0], false, "Azure"],
-  ]) {
-    const dialog = await open(admin, "新建分组");
-    await dialog.getByLabel("名称（用户可见）").fill(group);
-    await dialog.getByLabel("搜索图标").fill(brand);
-    await dialog.getByRole("button", { name: brand, exact: true }).click();
-    await dialog.getByLabel("价格倍率，数字").fill(ratio);
-    for (const text of [tag, other]) {
-      const known = dialog.getByRole("group", { name: "标签" }).getByRole("button", { name: text, exact: true });
-      if (await known.isVisible()) await known.click();
-      else {
-        await dialog.getByLabel("新标签，按回车加上").fill(text);
-        await dialog.getByLabel("新标签，按回车加上").press("Enter");
-      }
-    }
-    await dialog.getByRole("button", { name: channel, exact: true }).click();
-    if (!selectable) await dialog.getByRole("switch", { name: "允许用户选择" }).click();
-    await snap(admin, "admin-add-group");
-    await save(admin);
-    await item(admin, group).waitFor();
-  }
+  const dialog = await open(admin, "新建分组");
+  await dialog.getByLabel("名称（用户可见）").fill(closed);
+  await dialog.getByRole("group", { name: "图标" }).getByRole("radio").last().click();
+  await dialog.getByLabel("上传图片").setInputFiles({
+    name: "icon.png",
+    mimeType: "image/png",
+    buffer: await admin.screenshot({ clip: { x: 0, y: 0, width: 200, height: 120 } }),
+  });
+  await dialog.getByText("已转成点阵").waitFor();
+  const choices = dialog.getByRole("group", { name: "渠道", exact: true });
+  for (const [channel] of channels) await choices.getByRole("button", { name: new RegExp(channel) }).click();
+  // The second channel goes first, and then both share the requests.
+  const inside = dialog.getByRole("listitem", { name: channels[1][0], exact: true });
+  await inside.getByRole("button", { name: /换顺序/ }).press("ArrowUp");
+  const second = dialog.getByRole("listitem", { name: channels[0][0], exact: true });
+  await second.getByRole("button", { name: "与上一个分摊" }).click();
+  await part(admin, "指定用户").click();
+  await snap(admin, "admin-add-group");
+  await save(admin);
+  await item(admin, closed).waitFor();
+  const made = (await call(admin, "GET", "/loom/api/admin/groups")).items.find((entry) => entry.name === closed);
+  const ids = (await call(admin, "GET", "/loom/api/admin/channels")).items;
+  const idOf = ([channel]) => ids.find((entry) => entry.name === channel).id;
+  assert.deepEqual(made.channels, channels.map(idOf).toReversed(), "the order of a group's channels is saved");
+  assert.deepEqual(made.together, [idOf(channels[0])], "channels that share requests are saved");
   // An administrator drags the last group up, and moves it back with the keyboard.
   const shown = () =>
     admin
@@ -351,47 +379,22 @@ async function useGroups(admin, user) {
   assert.deepEqual(await shown(), before);
   assert.deepEqual(await stored(), before);
 
-  await admin.getByLabel(`${tag} 的关键词`).fill("claude");
-  await admin.getByLabel(`${tag} 的关键词`).press("Enter");
-  await admin.getByRole("button", { name: `删除标签 ${tag}` }).waitFor();
-
+  // Nothing else is needed: a key shows a page for the tag, with both groups in the recommended order.
   await visit(user, "user-keys-before-groups", "/keys");
   const groupKey = `${alias}-groups`;
   const key = await makeKey(user, groupKey);
   const line = user.locator("[data-slot=stage] li");
-  assert.equal(await user.getByText(closed).count(), 0, "a closed group is not offered");
-  // Neither group is automatic, and each of their tags still has a place of its own that says so.
-  for (const text of [tag, other]) {
-    await part(user, text).click();
-    await user.getByText(`${text} 请求没有可用分组。`).waitFor();
-  }
-  await part(user, "其他模型").click();
-  for (const group of [cheap, dear]) {
-    if (!(await line.filter({ hasText: group }).isVisible()))
-      await user.getByRole("button", { name: new RegExp(group) }).click();
-    await line.filter({ hasText: group }).waitFor();
-  }
-  await part(user, "自己排").click();
-  await part(user, "默认顺序").click();
-  const stops = await line.locator("b").allInnerTexts();
-  for (const extra of stops.filter((text) => text !== cheap && text !== dear)) {
-    const node = line.filter({ hasText: extra });
-    await node.focus();
-    await node.press("Delete");
-    await gone(node);
-  }
-  assert.deepEqual((await line.locator("b").allInnerTexts()).toSorted(), [cheap, dear].toSorted());
-  await user.waitForLoadState("networkidle", { timeout: 1_000 }).catch(() => {});
-  if ((await line.first().locator("b").innerText()) !== cheap) await line.filter({ hasText: cheap }).press("ArrowLeft");
+  await part(user, tag).click();
   await line.filter({ hasText: cheap }).filter({ hasText: "主用" }).waitFor();
+  await line.filter({ hasText: dear }).filter({ hasText: "备用" }).waitFor();
+  assert.equal(await line.locator("b").count(), 2);
+  assert.equal(await user.getByText(closed).count(), 0, "a closed group is not offered");
   await user.waitForTimeout(1_000);
   await snap(user, "user-key-line");
-  const saved = await call(admin, "GET", `/key/info?key=${key}`);
-  assert.equal(saved.info.metadata.loom_groups.groups.length, 2, "the order is saved");
   assert.equal((await chat(key, name)).status, 200, "the second group answers after the first fails");
 
   await user.reload();
-  // Models with this tag get an order of their own.
+  // Models with this tag get an order of their own, and the others keep the recommended one.
   await part(user, tag).click();
   await line.filter({ hasText: cheap }).filter({ hasText: "主用" }).waitFor();
   await line.filter({ hasText: dear }).press("ArrowLeft");
@@ -401,7 +404,7 @@ async function useGroups(admin, user) {
   assert.equal(ordered.info.metadata.loom_groups.tags[tag].length, 2, "the order of a tag is saved");
   await visit(user, "user-keys-groups", "/keys");
   const ways = item(user, groupKey).locator("[data-way]:has([data-group])");
-  assert.equal(await ways.count(), 3, "a row for the usual order and one for each tag");
+  await ways.filter({ hasText: tag }).waitFor();
 
   await visit(user, "user-models-groups", "/models");
   await user.getByRole("searchbox").fill(name);
@@ -443,7 +446,7 @@ async function useGroups(admin, user) {
   for (const group of [cheap, dear]) await pick(admin, sheet(admin), `${group} 的权限`, "单独禁止");
   await snap(admin, "admin-user-groups");
   await save(admin);
-  assert.equal((await chat(key, name)).status, 429, "a forbidden group stops answering");
+  assert.equal((await chat(key, name)).status, 403, "a forbidden group stops answering");
 
   await visit(admin, "admin-groups", "/admin/groups");
   for (const group of [cheap, dear, closed]) {
@@ -451,11 +454,10 @@ async function useGroups(admin, user) {
     await confirm(admin, "删除分组");
     await gone(item(admin, group));
   }
-  for (const unused of [tag, other]) {
-    await admin.getByRole("button", { name: `删除标签 ${unused}` }).click();
-    await admin.getByRole("button", { name: `确认删除：删除标签 ${unused}` }).click();
-    await gone(admin.getByLabel(`${unused} 的关键词`));
-  }
+  await visit(admin, "admin-markup-end", "/admin/markup");
+  await open(admin, `设置 ${tag}`);
+  await confirm(admin, "删除标签");
+  await gone(item(admin, tag));
   await visit(admin, "admin-channels", "/admin/channels");
   for (const [channel] of channels) {
     await open(admin, `设置 ${channel}`);
@@ -478,29 +480,28 @@ async function followProvider(admin) {
   try {
     await visit(admin, "admin-channels-before-provider", "/admin/channels");
     const dialog = await open(admin, "添加渠道");
+    await dialog.getByLabel("接口地址").fill(address);
+    await dialog.getByLabel("密钥", { exact: true }).fill("wrong");
     await dialog.getByLabel("名称（仅管理员可见）").fill(name);
-    await dialog.getByLabel("接口地址（可选）").fill(address);
-    await dialog.getByLabel("供应商密钥").fill("wrong");
-    await dialog.locator("button[type=submit]").click();
-    const fetchButton = sheet(admin).getByRole("button", { name: "获取上游模型" });
-    await fetchButton.waitFor();
     expectedFailure = true;
-    await fetchButton.click();
-    await sheet(admin).getByText("上游拒绝了请求：401").waitFor();
+    await dialog.locator("button[type=submit]").click();
+    await dialog.getByText("上游拒绝了请求：401").waitFor();
     expectedFailure = false;
     await snap(admin, "admin-provider-refused");
-
-    await part(admin, "设置").click();
-    await sheet(admin).getByLabel("供应商密钥").fill("right");
-    await save(admin);
-    await open(admin, `${name} 的模型`);
-    await fetchButton.click();
-    await sheet(admin).getByRole("button", { name: "gpt-4o", exact: true }).click();
-    await sheet(admin).getByRole("button", { name: "loom-e2e-unpriced" }).click();
-    await sheet(admin).getByText("选中的有 1 个没有价格").waitFor();
+    await dialog.getByLabel("密钥", { exact: true }).fill("right");
+    await dialog.getByRole("button", { name: "重新读取" }).click();
+    await dialog.getByText("读到 3 个模型").waitFor();
+    // A model without a price would be free, so it is not chosen at first.
+    await dialog.getByRole("button", { name: "添加 2 个模型" }).waitFor();
+    await dialog.getByRole("button", { name: /^loom-e2e-unpriced/ }).click();
+    await dialog.getByRole("button", { name: "claude-sonnet-4-5", exact: true }).click();
+    await dialog.getByRole("switch", { name: "自动更新" }).click();
     await snap(admin, "admin-provider-models");
-    await sheet(admin).getByRole("button", { name: "添加 2 个模型" }).click();
-    await item(admin, "loom-e2e-unpriced").waitFor();
+    await dialog.getByRole("button", { name: "添加 2 个模型" }).click();
+    await dialog.getByText("放进哪个分组").waitFor();
+    await close(admin);
+    await item(admin, name).getByText("没有加入分组").waitFor();
+    await open(admin, `${name} 的模型`);
 
     const follow = sheet(admin).getByRole("switch", { name: /自动更新上游模型/ });
     await follow.click();
@@ -523,7 +524,9 @@ async function followProvider(admin) {
     await snap(admin, "admin-provider-followed");
     await close(admin);
     await visit(admin, "admin-models-official", "/admin/models");
-    await admin.getByText("按 claude-sonnet-4-5 的官方价").first().waitFor();
+    await open(admin, "设置 claude-sonnet-4-5");
+    await sheet(admin).getByText("按 claude-sonnet-4-5 的官方价计费。").waitFor();
+    await close(admin);
     await admin.goBack();
     await open(admin, `设置 ${name}`);
     await confirm(admin, "删除渠道");
@@ -542,13 +545,17 @@ async function addBackup(admin) {
     litellm_params: params,
     model_info: {},
   });
-  const row = item(admin, name);
-  await visit(admin, "admin-routing-before", "/admin/routing");
-  await pick(admin, admin, "给哪个模型加备用", name);
-  await pick(admin, admin, `给 ${name} 加备用模型`, model);
-  await row.getByRole("button", { name: `去掉 ${model}` }).waitFor();
-  await admin.getByText(`${name} 的备用模型已保存`).waitFor();
+  const backups = async () => {
+    await visit(admin, "admin-models-backup", "/admin/models");
+    await open(admin, `设置 ${name}`);
+    await part(admin, "备用模型").click();
+  };
+  await backups();
+  await pick(admin, sheet(admin), "添加备用模型", model);
+  await snap(admin, "admin-backup");
+  await save(admin);
 
+  await visit(admin, "admin-routing-before", "/admin/routing");
   const retries = admin.getByRole("spinbutton", { name: /次$/ }).first();
   const before = await retries.inputValue();
   for (const value of [before === "3" ? "4" : "3", before]) {
@@ -564,9 +571,14 @@ async function addBackup(admin) {
   await ask(admin, "ping");
   await answers(admin).waitFor({ timeout: 30_000 });
 
-  await visit(admin, "admin-routing", "/admin/routing");
-  await row.getByRole("button", { name: `去掉 ${model}` }).click();
-  await admin.getByText(`${name} 不再有备用模型`).waitFor();
+  await backups();
+  await sheet(admin)
+    .getByRole("button", { name: `去掉 ${model}` })
+    .click();
+  await sheet(admin)
+    .getByRole("button", { name: /确认去掉/ })
+    .click();
+  await save(admin);
   await call(admin, "POST", "/model/delete", { id: model_id });
 }
 

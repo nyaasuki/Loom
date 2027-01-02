@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { SureButton } from "@/components/sure-button";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Danger, Sheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
@@ -12,11 +11,11 @@ import { cn } from "@/lib/cn.ts";
 import { actions, type Channel } from "@/lib/data";
 import { count } from "@/lib/format";
 import { modelLines } from "@/lib/models.ts";
-import { Field, TextField } from "@/ui/basics";
+import { TextField } from "@/ui/basics";
 import { SheetForm } from "@/ui/dialog";
 import { IconField } from "@/ui/icon";
 import { asLimit, limitText } from "../pickers";
-import { PlainPulse, probeText, useProbes } from "./model-parts";
+import { ModelLines, PlainPulse, probeText, useProbes } from "./model-parts";
 import { Upstream } from "./channel-upstream";
 import { useIconArt } from "./icon-art.ts";
 import { NewChannel } from "./channel-new.tsx";
@@ -271,18 +270,7 @@ function Models({ channel }: { channel: Channel }) {
       ) : (
         <p className="text-muted-foreground border-t pt-4">还没有模型。</p>
       )}
-      <Field label="手动添加（每行一个）" hint="名称不同时写成“名称 = 供应商模型”。同名模型可跨渠道切换。">
-        {(id) => (
-          <Textarea
-            id={id}
-            rows={4}
-            spellCheck={false}
-            placeholder={"gpt-4o\nclaude-sonnet = claude-sonnet-4-5"}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-        )}
-      </Field>
+      <ModelLines value={text} onChange={setText} />
     </SheetForm>
   );
 }

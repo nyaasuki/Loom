@@ -1,5 +1,5 @@
 /** Making a tag, and what decides which models it covers. */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Danger } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
@@ -23,6 +23,7 @@ export function TagSheet({
   other: Markup;
   onClose: () => void;
 }) {
+  const client = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState(tag?.name ?? "");
   const [icon, setIcon] = useState(tag?.icon ?? "");
@@ -56,6 +57,7 @@ export function TagSheet({
             question="其中的模型改用下一个符合的标签。"
             onConfirm={async () => {
               await actions.saveTags(tags.filter((item) => item !== tag).map(plain), other);
+              await client.invalidateQueries();
               toast("标签已删除");
             }}
           />

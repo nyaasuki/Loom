@@ -234,7 +234,9 @@ function ModelRow({
       </div>
       <div className={cn(faded, "max-lg:col-span-2")}>
         {finals.length === 0 ? (
-          <span className={note}>{groupPrices(row, groups).length > 0 ? "" : "不在任何分组"}</span>
+          <span className={note}>
+            {row.working.length === 0 || groupPrices(row, groups).length > 0 ? "" : "不在任何分组"}
+          </span>
         ) : (
           <>
             <span className="block truncate">

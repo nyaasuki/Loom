@@ -10,12 +10,14 @@ import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Channel, queries } from "@/lib/data";
 import { count } from "@/lib/format";
+import { modelLines } from "@/lib/models.ts";
 import { Field, fieldLegend, Notice, TextField } from "@/ui/basics";
 import { SheetForm } from "@/ui/dialog";
 import { Icon, IconField } from "@/ui/icon";
 import { ratioText, Tags } from "../group-parts";
 import { RatioField } from "./group-fields.tsx";
 import { tagsOf } from "./group-sheet.tsx";
+import { ModelLines } from "./model-parts.tsx";
 import { useIconArt } from "./icon-art.ts";
 import { PriceExample } from "./price-example.tsx";
 import { iconOf, OTHER, providerOptions, RELAY } from "./providers.ts";
@@ -173,10 +175,13 @@ function Pick({ channel, onDone }: { channel: Channel; onDone: () => void }) {
   const offered = useQuery({
     queryKey: ["offered", channel.id],
     queryFn: () => actions.offeredModels(channel.id),
-    staleTime: Infinity,
+    // Once is enough. A provider that does not answer would hold up every save in this sheet.
+    enabled: ({ state }) => state.status === "pending",
     retry: false,
   });
   const [chosen, setChosen] = useState<readonly string[] | null>(null);
+  const [typed, setTyped] = useState("");
+  const byHand = modelLines(typed);
   const [follow, setFollow] = useState(true);
   const items = offered.data ?? [];
   // A model without a price would be free, so it waits until the administrator asks for it.
@@ -184,20 +189,18 @@ function Pick({ channel, onDone }: { channel: Channel; onDone: () => void }) {
   const all = picked.length === items.length;
   return (
     <SheetForm
-      submit={`添加 ${count(picked.length)} 个模型`}
-      disabled={picked.length === 0}
+      submit={`添加 ${count(picked.length + byHand.length)} 个模型`}
+      disabled={picked.length + byHand.length === 0}
       keepOpen
       onSubmit={async () => {
-        await actions.addChannelModels(
-          channel.id,
-          picked.map((target) => ({ name: target, target })),
-        );
-        if (follow) await actions.followProvider(channel.id, true);
+        await actions.addChannelModels(channel.id, [...picked.map((target) => ({ name: target, target })), ...byHand]);
+        if (follow && items.length > 0) await actions.followProvider(channel.id, true);
         await client.invalidateQueries();
         onDone();
       }}
     >
       {offered.error ? <Notice tone="bad">{offered.error.message}</Notice> : null}
+      {offered.isError ? <Correct channel={channel} onDone={() => offered.refetch()} /> : null}
       {offered.isPending ? <p className="text-muted-foreground">正在读取模型列表。</p> : null}
       {items.length > 0 ? (
         <>
@@ -226,7 +229,46 @@ function Pick({ channel, onDone }: { channel: Channel; onDone: () => void }) {
           </label>
         </>
       ) : null}
+      {offered.isError || offered.data?.length === 0 ? <ModelLines value={typed} onChange={setTyped} /> : null}
     </SheetForm>
+  );
+}
+
+/** Mostly the address or the key was mistyped. */
+function Correct({ channel, onDone }: { channel: Channel; onDone: () => Promise<unknown> }) {
+  const client = useQueryClient();
+  const [address, setAddress] = useState(channel.address ?? "");
+  const [key, setKey] = useState("");
+  const retry = useMutation({
+    mutationFn: async () => {
+      const { name, icon, rules } = channel;
+      await actions.updateChannel(channel.id, {
+        name,
+        icon,
+        rules,
+        key: key || undefined,
+        address: address.trim() || undefined,
+      });
+      await client.invalidateQueries({ queryKey: ["channels"] });
+      await onDone();
+    },
+  });
+  return (
+    <>
+      <TextField label="接口地址" type="url" value={address} onChange={(event) => setAddress(event.target.value)} />
+      <TextField
+        label="密钥"
+        hint="留空则不修改。"
+        type="password"
+        autoComplete="off"
+        value={key}
+        onChange={(event) => setKey(event.target.value)}
+      />
+      {retry.error ? <Notice tone="bad">{retry.error.message}</Notice> : null}
+      <Button variant="secondary" busy={retry.isPending} onClick={() => retry.mutate()}>
+        重新读取
+      </Button>
+    </>
   );
 }
 
