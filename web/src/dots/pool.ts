@@ -1,4 +1,4 @@
-import { mix, palette, type Rgb, type Tint } from "./palette.ts";
+import { palette, type Rgb, type Tint } from "./palette.ts";
 
 /** Where a dot should be. g names the thing it belongs to, and s is its place along that thing, from 0 to 1. */
 export type Dot = { x: number; y: number; r: number; c: Tint; g?: number; s?: number; owner?: number };
@@ -6,9 +6,6 @@ export type Dot = { x: number; y: number; r: number; c: Tint; g?: number; s?: nu
 export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 export const ease = (t: number) => (t < 0.5 ? 8 * t ** 4 : 1 - (-2 * t + 2) ** 4 / 2);
 export const smooth = (t: number) => t * t * (3 - 2 * t);
-
-/** How brightly one light with a tail shines at a place: 1 at its head, 0 where the tail ends. */
-export const comet = (behind: number, tail: number) => (behind < 0 || behind >= tail ? 0 : (1 - behind / tail) ** 1.5);
 
 export type Flight = { ms?: number; spread?: number; still?: boolean };
 
@@ -82,7 +79,7 @@ export class Pool {
     const from = this.fromColor[i]!;
     const t = clamp((now - this.start[i]!) / this.length[i]!, 0, 1);
     if (t >= 1 || from === to) return to;
-    return mix(from, to, t);
+    return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
   }
 
   /** Dots that already sit on a wanted place stay there. The others share out the remaining places from left to right. */
