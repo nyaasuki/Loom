@@ -182,7 +182,7 @@ function Tags({ tags, other }: { tags: readonly FullTag[]; other: Markup }) {
             </Chip>
           ) : null}
         </span>
-        <span className="flex justify-end max-lg:order-5">
+        <span className="flex justify-end max-lg:order-5 max-lg:col-span-3">
           {tag ? (
             <Button size="sm" variant="secondary" aria-label={`设置 ${label}`} onClick={() => setOpen({ tag })}>
               设置

@@ -1,6 +1,6 @@
 /** Adding a channel: how to reach it, which of its models to sell, and in which group. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checks } from "@/components/ui/checks";
 import { Select } from "@/components/ui/select";
@@ -29,10 +29,15 @@ export function NewChannel({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
   const [icon, setIcon] = useState(iconOf(RELAY));
   const art = useIconArt(icon, name);
+  const top = useRef<HTMLOListElement>(null);
+  // The steps differ in length, and each one is read from its top.
+  useEffect(() => {
+    top.current?.scrollIntoView({ block: "center" });
+  }, [step]);
   const channel = useQuery(queries.channels()).data?.find((other) => other.id === id);
   return (
     <Sheet title="添加渠道" art={art} artHeight={104} onClose={onClose}>
-      <ol className="mb-5 grid grid-cols-3 gap-2">
+      <ol ref={top} className="mb-5 grid grid-cols-3 gap-2">
         {steps.map((text, index) => (
           <li
             key={text}
@@ -291,11 +296,11 @@ function Sell({ channel }: { channel: Channel }) {
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
-          <IconField value={icon} name={name || "分组"} onChange={setIcon} />
           <RatioField value={ratio} onChange={setRatio} />
         </>
       ) : null}
       {into ? <PriceExample channels={[channel.id]} ratio={group?.ratio ?? (Number(ratio) || 0)} /> : null}
+      {into === NEW ? <IconField value={icon} name={name || "分组"} onChange={setIcon} /> : null}
     </SheetForm>
   );
 }

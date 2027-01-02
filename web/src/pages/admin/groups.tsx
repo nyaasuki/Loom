@@ -69,7 +69,7 @@ function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly 
       label: (
         <span className="text-foreground inline-flex items-center gap-2 font-semibold">
           <TagMark name={name} />
-          {name}
+          <span className="max-md:sr-only">{name}</span>
         </span>
       ),
     })),
