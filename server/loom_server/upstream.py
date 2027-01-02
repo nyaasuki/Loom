@@ -6,7 +6,8 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Final, Literal
 from weakref import WeakKeyDictionary
@@ -540,6 +541,49 @@ def charge_by_group(
     Logging._response_cost_calculator = response_cost_calculator
     budget_reservation.get_model_from_request = get_model_from_request
     budget_reservation.key_customer_cost_margin = key_customer_cost_margin
+
+
+# LiteLLM's name for the lower prices some providers have at certain hours. A planned price change has another one.
+OFF_PEAK: Final = "off_peak_pricing"
+
+
+def charge_off_peak(allowed: Callable[[], bool]) -> None:
+    """LiteLLM passes on what a provider such as DeepSeek takes off at certain hours. Loom does only when allowed."""
+    from litellm.constants import DEFAULT_MAX_LRU_CACHE_SIZE
+    from litellm.cost.shared import billed_usage
+
+    discounted: Final = billed_usage._prices_at
+
+    @lru_cache(maxsize=DEFAULT_MAX_LRU_CACHE_SIZE)
+    def at_full_price(version, row, provider):
+        return billed_usage.RustPrices({key: value for key, value in row.row.items() if key != OFF_PEAK}, provider)
+
+    def prices_at(version, row, provider):
+        full: Final = bool(row.row.get(OFF_PEAK)) and not allowed()
+        return (at_full_price if full else discounted)(version, row, provider)
+
+    billed_usage._prices_at = prices_at
+
+
+def off_peak_hours(pricing: Mapping[str, object]) -> tuple[int, ...]:
+    """The hours of the week at which LiteLLM takes the lower price, counted in UTC from Monday at midnight."""
+    times: Final = {key: pricing[key] for key in ("hours_utc", "windows", "weekday_timezone") if key in pricing}
+    return _hours_within(json.dumps(times, sort_keys=True))
+
+
+@lru_cache(maxsize=256)
+def _hours_within(times: str) -> tuple[int, ...]:
+    from litellm.cost.shared import billed_usage
+
+    cost: Final = "input_cost_per_token"
+    prices: Final = billed_usage.RustPrices({cost: 1.0, OFF_PEAK: {**json.loads(times), cost: 0.0}}, None)
+    monday: Final = datetime(2024, 1, 1, tzinfo=UTC)
+
+    def lower(hour: int) -> bool:
+        moment: Final = billed_usage.call_context(None, None, None, monday + timedelta(hours=hour))
+        return prices.quote(0, moment).input == 0
+
+    return tuple(hour for hour in range(7 * 24) if lower(hour))
 
 
 def refuse_used_up_teams() -> None:

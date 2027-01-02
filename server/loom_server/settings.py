@@ -28,6 +28,8 @@ class LoomSettings(BaseModel):
     guide: str = Field(default="", max_length=50_000)
     # Zero turns scheduled tests of all models off.
     model_check_hours: int = Field(default=0, ge=0, le=720)
+    # Passes on what a provider takes off at certain hours. Many relays do not, so it has to be turned on.
+    off_peak_prices: bool = False
 
 
 async def read_settings() -> LoomSettings:

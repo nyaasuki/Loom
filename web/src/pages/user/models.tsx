@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Meter } from "@/dots/meter.tsx";
 import { type Offer, type OfferedGroup, type OfferedModel, queries } from "@/lib/data";
 import { compact, count, money, perMillion } from "@/lib/format";
+import { offPeakToday } from "@/lib/off-peak.ts";
 import { Page } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
 import { Loading, LoadError } from "@/ui/table";
@@ -105,7 +106,7 @@ function OfferRow({ offer, model, group }: { offer: Offer; model: string; group:
   const tokens = offer.output ? 1 / offer.output : null;
   const name = group?.name ?? (offer.group === null ? "不分组" : "分组");
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 md:grid-cols-[minmax(0,290px)_minmax(0,1fr)_190px]">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 md:grid-cols-[minmax(0,270px)_minmax(0,1fr)_230px]">
       <span className="flex min-w-0 items-center gap-2.5 max-md:col-span-2">
         <Icon icon={group?.icon ?? ""} name={name} size="sm" />
         <b className="truncate font-semibold">{name}</b>
@@ -130,6 +131,12 @@ function OfferRow({ offer, model, group }: { offer: Offer; model: string; group:
         输入 {perMillion(offer.input)}，输出 {perMillion(offer.output)}
         {offer.fee > 0 ? (
           <span className="text-muted-foreground block text-sm">每次请求另加 {money(offer.fee)}</span>
+        ) : null}
+        {offer.off_peak ? (
+          <span className="text-muted-foreground block text-sm">
+            闲时输入 {perMillion(offer.off_peak.input)}，输出 {perMillion(offer.off_peak.output)}
+            <span className="block">今天的闲时：{offPeakToday(offer.off_peak.hours) || "无"}</span>
+          </span>
         ) : null}
       </span>
     </div>

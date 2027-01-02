@@ -89,6 +89,7 @@ class SettingsChange(BaseModel):
     webhook_format: settings.WebhookFormat | None = None
     guide: str | None = Field(default=None, max_length=50_000)
     model_check_hours: int | None = Field(default=None, ge=0, le=720)
+    off_peak_prices: bool | None = None
 
 
 class Code(BaseModel):
@@ -655,6 +656,8 @@ async def update_settings(_: Admin, change: SettingsChange) -> Row:
     changed: Final = change.model_dump(exclude_none=True)
     for key, value in changed.items():
         await settings.write_setting(key, value)
+    if "off_peak_prices" in changed:
+        await routing.reread()
     return changed
 
 

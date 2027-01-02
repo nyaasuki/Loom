@@ -94,7 +94,10 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 
 | 接口 | 说明 |
 | --- | --- |
+| `PUT /admin/settings` | `{off_peak_prices}`，是否使用官方价里的闲时优惠，默认关闭。对所有带闲时价的模型生效，其他工作进程最多 5 秒后生效 |
 | `PUT /admin/models/price` | `{name, price}`，`price` 是 `{input, output}`，单位是每个 token 的美元，对所有渠道里的同名模型生效。为空时改回官方价 |
+
+`GET /admin/models` 的每个模型和 `GET /me/models` 的每个 `offers` 另有 `off_peak`：`{input, output, hours}`。`hours` 是一周里便宜的小时，从 UTC 周一 0 点数起，0 到 167。开关关闭、模型没有闲时价或单独定价时为空。一个分组有几个渠道时，只算它们都便宜的小时。
 
 ## 模型测试
 

@@ -187,6 +187,21 @@ async function waitForRequest(page, name, path, found) {
   await found.first().click();
 }
 
+/** Off at first, because a relay seldom passes on what a provider takes off. */
+async function useOffPeak(admin) {
+  await visit(admin, "admin-models-off-peak", "/admin/models");
+  const offPeak = admin.getByRole("switch", { name: "闲时价" });
+  assert.equal(await offPeak.getAttribute("aria-checked"), "false");
+  for (const [on, told] of [
+    [true, "闲时价已打开"],
+    [false, "闲时价已关闭"],
+  ]) {
+    await offPeak.click();
+    await admin.getByText(told).waitFor();
+    assert.equal((await call(admin, "GET", "/loom/api/admin/settings")).off_peak_prices, on);
+  }
+}
+
 /** Connects a channel whose provider cannot list its models, and puts it into a new group. */
 async function addChannel(page, { channel, address = "http://127.0.0.1:9/v1", lines, group, ratio = "1" }) {
   await visit(page, "admin-channels-before", "/admin/channels");
@@ -919,6 +934,7 @@ try {
   const parts = {
     pages: () => seePages(admin, user, key),
     model: () => changeModel(admin),
+    offpeak: () => useOffPeak(admin),
     markup: () => markUp(admin, user),
     backup: () => addBackup(admin),
     groups: () => useGroups(admin, user),

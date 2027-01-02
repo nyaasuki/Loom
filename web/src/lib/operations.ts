@@ -97,6 +97,7 @@ const labels: Readonly<Record<string, string>> = {
   verify_email: "注册验证邮箱",
   low_balance_threshold: "提醒线",
   model_check_hours: "定时测试间隔",
+  off_peak_prices: "闲时价",
   notify_users: "提醒用户",
   notify_emails: "通知邮箱",
   webhook_url: "通知地址",

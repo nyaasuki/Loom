@@ -49,11 +49,12 @@ function byName(models: readonly Model[], channels: readonly Channel[]): Named[]
 export const groupPrices = ({ working }: Named, groups: readonly Group[]) =>
   groups.flatMap((group) => {
     const from = working.filter((model) => model.channel !== null && group.channels.includes(model.channel));
-    const { markup, input, output } = from.find((model) => model.priced) ?? from[0] ?? {};
+    const { markup, input, output, off_peak } = from.find((model) => model.priced) ?? from[0] ?? {};
     if (!markup) return [];
     const final = (price: number | null | undefined) =>
       price === null || price === undefined ? null : price * markup.factor * group.ratio;
-    return [{ group, input: final(input), output: final(output) }];
+    const lower = off_peak ? { ...off_peak, input: final(off_peak.input), output: final(off_peak.output) } : null;
+    return [{ group, input: final(input), output: final(output), lower }];
   });
 
 export function AdminModels() {
@@ -292,6 +293,13 @@ function Habits({ everyHours }: { everyHours: number | null }) {
     onSuccess: (_, hours) => toast(hours ? "定时测试已打开" : "定时测试已关闭"),
     ...shared,
   });
+  const settings = useQuery(queries.settings()).data;
+  const offPeak = useMutation({
+    mutationFn: (on: boolean) => actions.saveSettings({ off_peak_prices: on }),
+    onSuccess: (_, on) => toast(on ? "闲时价已打开" : "闲时价已关闭"),
+    ...shared,
+  });
+  const cheaper = offPeak.isPending ? offPeak.variables : settings?.off_peak_prices ?? false;
   const refused = refuse.isPending ? refuse.variables : strict.data?.enabled ?? false;
   const hours = rhythm.isPending ? rhythm.variables : everyHours;
   const options = rhythms.map(([value, text]) => ({ value: String(value), text: text as string }));
@@ -312,6 +320,20 @@ function Habits({ everyHours }: { everyHours: number | null }) {
           disabled={!strict.data || refuse.isPending}
           aria-label="拒绝没有价格的模型"
           onCheckedChange={(next) => refuse.mutate(next)}
+        />
+      </div>
+      <div className={cn(row, "border-t")}>
+        <span>
+          闲时价
+          <span className="text-muted-foreground block text-sm">
+            {cheaper ? "已开启，供应商闲时降价时，用户也少付。" : "未开启，全天按高峰价扣费。"}
+          </span>
+        </span>
+        <Switch
+          checked={cheaper}
+          disabled={!settings || offPeak.isPending}
+          aria-label="闲时价"
+          onCheckedChange={(next) => offPeak.mutate(next)}
         />
       </div>
       <div className={cn(row, "border-t")}>

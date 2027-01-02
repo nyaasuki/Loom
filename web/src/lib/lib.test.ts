@@ -8,6 +8,7 @@ import { deviceName } from "./device.ts";
 import { covers, landing, lanesOf, move, standings, withLane, words } from "./groups.ts";
 import type { Channel, Group } from "./data.ts";
 import { faultOf, inTurn, shadowOf, workingChannels } from "./serving.ts";
+import { offPeakToday } from "./off-peak.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
 import { parseSession } from "./session.ts";
 
@@ -215,4 +216,23 @@ test("failures keep the groups they name", () => {
   const message = "Too many requests right now. Try again shortly. Groups: 低价 (500), 稳定 (not tried)";
   assert.equal(translate(message), "现在请求太多，请稍后再试。分组情况：低价 (500)，稳定（未尝试）");
   assert.equal(translate("The model took too long to answer."), "模型回答超时。");
+});
+
+test("cheaper hours are told in the reader's own time", () => {
+  // DeepSeek's: all weekend, and on workdays from 0 to 1, 4 to 6 and 10 to 24.
+  const hours = Array.from({ length: 168 }, (_, hour) => hour).filter(
+    (hour) => hour >= 120 || [0, 4, 5].includes(hour % 24) || hour % 24 >= 10,
+  );
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Shanghai";
+    assert.equal(offPeakToday(hours, new Date(2024, 0, 2)), "00:00 到 09:00，12:00 到 14:00，18:00 到 24:00");
+    assert.equal(offPeakToday(hours, new Date(2024, 0, 7)), "全天");
+    assert.equal(offPeakToday([], new Date(2024, 0, 2)), "");
+    process.env.TZ = "Asia/Kolkata";
+    assert.equal(offPeakToday([0], new Date(2024, 0, 1)), "05:30 到 06:30");
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

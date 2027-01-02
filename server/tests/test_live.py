@@ -419,6 +419,48 @@ def test_a_user_changes_only_their_own_keys(proxy: Proxy, new_user: NewUser) -> 
             assert change(mine["token"], {"max_budget": None}, application) == 403
 
 
+def test_cheaper_hours_count_only_when_turned_on(proxy: Proxy, new_user: NewUser) -> None:
+    setting = "/loom/api/admin/settings"
+    before = proxy.admin.get(setting).raise_for_status().json()["off_peak_prices"]
+    lower = {"hours_utc": "00:00-00:00", "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+    name = f"loom-test-{uuid.uuid4()}"
+    made = proxy.admin.post(
+        "/model/new",
+        json={
+            "model_name": name,
+            "litellm_params": {"model": "openai/gpt-4o", "api_key": "none", "mock_response": "pong"},
+            "model_info": {"off_peak_pricing": lower},
+        },
+    )
+    model_id = made.raise_for_status().json()["model_id"]
+    proxied = Proxy(admin=proxy.admin, model=name)
+    user_id = new_user(None)
+    key = proxy.key_for(user_id)
+
+    def billed(enabled: bool) -> tuple[dict[str, object], float]:
+        proxy.admin.put(setting, json={"off_peak_prices": enabled}).raise_for_status()
+        spent = proxy.balance(user_id)["spend"]
+        assert proxied.chat(key) == 200
+        time.sleep(0.5)
+        with proxy.as_key(key) as client:
+            models = client.get("/loom/api/me/models").raise_for_status().json()["items"]
+        (shown,) = next(model for model in models if model["name"] == name)["offers"]
+        return shown, proxy.balance(user_id)["spend"] - spent
+
+    try:
+        full, cost = billed(False)
+        assert full["off_peak"] is None
+        cheap, less = billed(True)
+        assert cheap["input"] == full["input"]
+        assert cheap["off_peak"] == {"input": 1e-6, "output": 2e-6, "hours": list(range(168))}
+        # The price of gpt-4o is 2.5 and 10, so what is saved depends on both counts.
+        assert 0 < less < cost / 2
+        assert billed(False)[1] == pytest.approx(cost)
+    finally:
+        proxy.admin.put(setting, json={"off_peak_prices": before}).raise_for_status()
+        proxy.admin.post("/model/delete", json={"id": model_id}).raise_for_status()
+
+
 def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) -> None:
     """Every kind of markup on a model of the test's own tag, and on all others."""
     setting = "/loom/api/admin/tags"
