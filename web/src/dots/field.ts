@@ -294,6 +294,8 @@ class Field {
     if (document.hidden || (this.calm && !this.flight && now - this.last < 200)) return;
     this.last = now;
     if (!this.page || !this.front || !this.root) return;
+    // Something above a picture can move it without the page growing, so nothing else tells.
+    this.settle();
     this.aim(now);
     this.pointer.pull += ((this.pointer.near && !this.calm ? 1 : 0) - this.pointer.pull) * 0.12;
     this.rings = this.rings.filter((ring) => now - ring.start < 1500);
