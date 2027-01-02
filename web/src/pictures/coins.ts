@@ -1,5 +1,5 @@
 /** One dollar in a hundred dots. What is added on top of it is blue, and what is taken off is faint. */
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import type { Dot } from "@/dots/pool.ts";
 import type { Draw } from "@/dots/stage.tsx";
 
@@ -44,7 +44,7 @@ export const coins =
       },
       tick: (pool, i, now, look) => {
         if (more && pool.g[i] === 1)
-          look.r *= 1 + 0.12 * Math.sin(now * 0.004 - pool.toY[i]! * 0.06 - pool.toX[i]! * 0.03);
+          look.r *= 1 + 0.12 * Math.sin(idle(now) * 0.004 - pool.toY[i]! * 0.06 - pool.toX[i]! * 0.03);
       },
     };
   };

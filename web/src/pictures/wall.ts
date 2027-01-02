@@ -1,4 +1,4 @@
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import { palette, type Tint } from "@/dots/palette.ts";
 import { clamp, type Dot } from "@/dots/pool.ts";
 import type { Draw } from "@/dots/stage.tsx";
@@ -57,7 +57,7 @@ export const wall =
         if (pool.g[i] === focus.g) {
           look.r *= 1.18;
           if (!red) look.c = palette.blue;
-        } else if (red) look.r *= 1 + 0.14 * Math.sin(now * 0.005 + pool.s[i]! * 9);
+        } else if (red) look.r *= 1 + 0.14 * Math.sin(idle(now) * 0.005 + pool.s[i]! * 9);
       },
     };
   };

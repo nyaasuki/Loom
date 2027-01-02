@@ -1,6 +1,6 @@
 import { type PointerEvent, type ReactNode, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn.ts";
-import { field, type Scene } from "./field.ts";
+import { field, idle, type Scene } from "./field.ts";
 import { patterns } from "./patterns.ts";
 import type { Flight } from "./pool.ts";
 import { bigMark, box } from "./shapes.ts";
@@ -19,7 +19,7 @@ function waiting(w: number, h: number): Picture {
   return {
     dots: bigMark(patterns.loom, box(w, h, Math.max(20, h * 0.36)), "soft"),
     tick: (pool, i, now, look) => {
-      look.r *= 1 + 0.4 * Math.sin(now * 0.005 - pool.s[i]! * 9);
+      look.r *= 1 + 0.4 * Math.sin(idle(now) * 0.005 - pool.s[i]! * 9);
     },
   };
 }

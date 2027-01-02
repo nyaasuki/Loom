@@ -1,5 +1,5 @@
 /** A dot for every model in the price list. Those in use are black, and a changed price lights up. */
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import type { Dot } from "@/dots/pool.ts";
 import type { Draw } from "@/dots/stage.tsx";
@@ -64,7 +64,7 @@ export const catalog =
       },
       tick: (pool, i, now, look) => {
         const g = pool.g[i]!;
-        if (g >= 0) look.r *= (g === focus.g ? 1.7 : 1) * (1 + 0.14 * Math.sin(now * 0.003 + g));
+        if (g >= 0) look.r *= (g === focus.g ? 1.7 : 1) * (1 + 0.14 * Math.sin(idle(now) * 0.003 + g));
         if (now > sweep.to) return;
         const at = ((now - sweep.from) / 1500) % 1.3;
         const away = at - pool.s[i]! - Math.sin(pool.toY[i]! * 0.02) * 0.03;

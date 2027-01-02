@@ -1,4 +1,4 @@
-import { cellSize, isNarrow } from "@/dots/field.ts";
+import { cellSize, idle, isNarrow } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import type { Dot } from "@/dots/pool.ts";
 import type { Draw } from "@/dots/stage.tsx";
@@ -51,7 +51,7 @@ export const columns =
         if (pool.g[i] === focus.g) {
           look.c = palette.blue;
           look.r *= 1.12;
-        } else if (pool.g[i] === count - 1) look.r *= 1 + Math.sin(now * 0.004 - pool.s[i]! * 9) * 0.13;
+        } else if (pool.g[i] === count - 1) look.r *= 1 + Math.sin(idle(now) * 0.004 - pool.s[i]! * 9) * 0.13;
       },
     };
   };

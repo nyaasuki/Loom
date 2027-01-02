@@ -147,7 +147,15 @@ def test_models_are_tested_and_remembered(proxy: Proxy, shop: Shop) -> None:  # 
     assert failed["ok"] is False
     assert "mock internal server error" in failed["error"]
     assert check("none").status_code == 404
-    items = proxy.admin.get("/loom/api/admin/models/health").raise_for_status().json()["items"]
-    found = {item["model_id"]: item for item in items}
+
+    def remembered() -> dict[str, dict]:
+        items = proxy.admin.get("/loom/api/admin/models/health").raise_for_status().json()["items"]
+        return {item["model_id"]: item for item in items}
+
+    # LiteLLM writes a result only after it has answered.
+    deadline = time.time() + 15
+    while not {good, bad} <= (found := remembered()).keys():
+        assert time.time() < deadline, "the results were never written"
+        time.sleep(0.2)
     assert (found[good]["checks"], found[good]["passed"], found[good]["points"][0]["ok"]) == (1, 1, True)
     assert (found[bad]["passed"], bool(found[bad]["points"][0]["error"])) == (0, True)

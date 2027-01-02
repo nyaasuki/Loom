@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cellSize, isNarrow } from "@/dots/field.ts";
+import { cellSize, idle, isNarrow } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import { clamp, type Dot } from "@/dots/pool.ts";
 import type { Draw } from "@/dots/stage.tsx";
@@ -40,7 +40,7 @@ export const bars =
         return g >= 0 && g < items.length && x > margin && x < w - margin ? { g } : null;
       },
       tick: (pool, i, now, look) => {
-        const light = (now * 0.00035 + pool.g[i]! * 0.23) % 1.5;
+        const light = (idle(now) * 0.00035 + pool.g[i]! * 0.23) % 1.5;
         look.r *= 1 + Math.max(0, 1 - Math.abs(pool.s[i]! - light) * 14) * 0.3;
         if (focus.g < 0) return;
         if (pool.g[i] === focus.g) look.c = palette.blue;

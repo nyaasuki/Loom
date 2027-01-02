@@ -1,6 +1,6 @@
 /** One thing on the left that is told to several places on the right, along lines that light up in turn. */
 import type { ReactNode } from "react";
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import { patterns } from "@/dots/patterns.ts";
 import { type Dot, smooth } from "@/dots/pool.ts";
 import { bigMark, strand } from "@/dots/shapes.ts";
@@ -60,8 +60,8 @@ export const post =
       soft: 0.4,
       paint: (put, now) => {
         if (lit.length === 0) return;
-        const line = lines[lit[Math.floor(now / TURN) % lit.length]!]!;
-        const e = (now % TURN) / FLIGHT;
+        const line = lines[lit[Math.floor(idle(now) / TURN) % lit.length]!]!;
+        const e = (idle(now) % TURN) / FLIGHT;
         for (let tail = 0; tail < 9; tail++) {
           const t = e - tail * 0.035;
           if (t <= 0 || t > 1) continue;
