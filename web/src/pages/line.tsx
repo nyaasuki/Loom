@@ -26,7 +26,7 @@ import {
 } from "@/lib/data";
 import { failureKind } from "@/lib/failures.ts";
 import { count } from "@/lib/format";
-import { lanesOf, move, withLane } from "@/lib/groups.ts";
+import { lanesOf, move, type Standing, standings, tagName, withLane } from "@/lib/groups.ts";
 import { useLive } from "@/lib/live.ts";
 import { currentSession } from "@/lib/session.ts";
 import { iconGroup, lineHeight, linePicture, type Node, planLine, Travel } from "@/pictures/line.ts";
@@ -37,7 +37,16 @@ import { Loading, LoadError } from "@/ui/table";
 import { ratioText, TagMark, Tags, useGroups, useTagOf } from "./group-parts";
 import { EditKey, lineLink, refreshKeys } from "./key-parts";
 
-export const roleOf = (index: number) => (index === 0 ? "主用" : index === 1 ? "备用" : `备用 ${index}`);
+const roleOf = (index: number) => (index === 0 ? "主用" : index === 1 ? "备用" : `备用 ${index}`);
+/** Only groups that can answer count as a backup. */
+const rolesOf = (order: readonly Standing[]) =>
+  order.map((standing, at) =>
+    standing === "idle"
+      ? "暂不可用"
+      : standing === "same"
+        ? "不能作备用"
+        : roleOf(order.slice(0, at).filter((other) => other === "works").length),
+  );
 
 export function KeyLine({ token, scope }: { token: string; scope: Scope }) {
   const team = teamIn(scope);
@@ -120,7 +129,7 @@ function Line({
   const lane = lanes.find((other) => other.tag === tab) ?? lanes[0] ?? { tag: "", ids: [], own: false };
   const { tag } = lane;
   const tagOf = useTagOf(scope === "all");
-  const mine = (request: Request) => request.key === item.token && tagOf(request.model) === tag;
+  const mine = (request: Request) => request.key === item.token && (tagOf(request.model) ?? "") === tag;
   // Teams have no counts of their own: administrators read everyone's, others only see their own requests.
   const team = teamIn(scope);
   const work = useQuery(queries.groupWork(team ? (session?.isAdmin ? "all" : "mine") : scope, item.token)).data;
@@ -155,7 +164,7 @@ function Line({
     else reorder(lane.ids.filter((other) => other !== id));
   };
   const rest = groups.filter((group) => group.tags.includes(tag) && !lane.ids.includes(group.id));
-  const telling = tell(chain, tag, isDown);
+  const telling = tell(chain, tag, standings(lane.ids, tag, groups), isDown);
   return (
     <Page
       title={telling.title}
@@ -181,8 +190,8 @@ function Line({
                 [
                   name,
                   <span key={name} className="inline-flex items-center gap-2">
-                    <TagMark name={name} />
-                    {name}
+                    {name ? <TagMark name={name} /> : null}
+                    {tagName(name)}
                   </span>,
                 ] as const,
             )}
@@ -212,7 +221,8 @@ function Line({
         groups={groups}
         work={work}
         counted={counted}
-        answers={(model) => tagOf(model) === tag}
+        tag={tag}
+        answers={(model) => (tagOf(model) ?? "") === tag}
         travel={travel.current}
         label={`${telling.title}${telling.lead}`}
         onOrder={reorder}
@@ -222,7 +232,7 @@ function Line({
         <Panel title="最近的请求">
           <LiveList
             items={shown}
-            empty={`最近没有 ${tag} 请求。`}
+            empty={`最近没有 ${tagName(tag)} 请求。`}
             lead={(request) => <Way item={request} groups={groups} named={false} />}
             title={(request) => <Happened item={request} />}
           />
@@ -244,12 +254,16 @@ const gone = (id: string): OfferedGroup => ({
   ratio: 1,
   tags: [],
   automatic: false,
+  sources: {},
 });
 
-function tell(chain: readonly OfferedGroup[], tag: string, isDown: (id: string) => boolean) {
-  const what = `${tag} 请求`;
+function tell(line: readonly OfferedGroup[], tag: string, order: readonly Standing[], isDown: (id: string) => boolean) {
+  const what = `${tagName(tag)} 请求`;
+  const chain = line.filter((_, at) => order[at] === "works");
   const [first, ...others] = chain;
-  if (!first) return { title: `${what}没有可用分组。`, lead: "请添加分组。" };
+  if (!first) return { title: `${what}没有可用分组。`, lead: line.length > 0 ? "已选分组暂不可用。" : "请添加分组。" };
+  const same = line.filter((_, at) => order[at] === "same").map((group) => group.name);
+  const note = same.length > 0 ? `${same.join("、")} 会与前面的分组同时失败，不能作备用。` : "";
   const up = chain.filter((group) => !isDown(group.id));
   if (up.length === 0)
     return {
@@ -258,7 +272,10 @@ function tell(chain: readonly OfferedGroup[], tag: string, isDown: (id: string) 
     };
   if (up[0] !== first) return { title: `${first.name} 连接异常。`, lead: `${what}已自动切换到 ${up[0]!.name}。` };
   const rest = others.map((group) => group.name).join("、");
-  return { title: `${what}优先使用 ${first.name}。`, lead: rest ? `备用 ${rest}。` : "未设置备用分组。" };
+  return {
+    title: `${what}优先使用 ${first.name}。`,
+    lead: (rest ? `备用 ${rest}。` : note ? "" : "未设置备用分组。") + note,
+  };
 }
 
 function OtherKeys({ keys, token, scope }: { keys: readonly Key[]; token: string; scope: Scope }) {
@@ -330,6 +347,7 @@ function Track({
   groups,
   work,
   counted: counting,
+  tag,
   answers,
   travel,
   label,
@@ -342,6 +360,7 @@ function Track({
   work: readonly GroupWork[] | undefined;
   /** False when the counts leave out other people's requests. */
   counted: boolean;
+  tag: string;
   /** Whether a model has the tag that is shown. */
   answers: (model: string | null) => boolean;
   travel: Travel;
@@ -387,6 +406,8 @@ function Track({
     null,
   );
   const order = draft ?? ids;
+  const standing = standings(order, tag, groups);
+  const roles = rolesOf(standing);
   const axis = plan.upright ? 1 : 0;
 
   const press = (event: PointerEvent<HTMLElement>, id: string) => {
@@ -493,7 +514,7 @@ function Track({
               <li
                 key={id}
                 tabIndex={0}
-                aria-label={`${roleOf(index)}，${group.name}，用方向键调整顺序${onRemove ? "，按 Delete 去掉" : ""}`}
+                aria-label={`${roles[index]}，${group.name}，用方向键调整顺序${onRemove ? "，按 Delete 去掉" : ""}`}
                 data-group={id}
                 className={cn(
                   "group/node absolute z-[2] -translate-x-1/2 -translate-y-1/2 touch-none rounded-[28px] select-none",
@@ -531,12 +552,14 @@ function Track({
                       "inline-block rounded-full px-3 text-[13px] leading-[22px] font-semibold",
                       facts?.down
                         ? "bg-destructive text-destructive-foreground"
-                        : index === 0
+                        : roles[index] === roleOf(0)
                           ? "bg-primary text-primary-foreground"
-                          : "bg-accent",
+                          : standing[index] === "works"
+                            ? "bg-accent"
+                            : "bg-destructive/12 text-destructive",
                     )}
                   >
-                    {roleOf(index)}
+                    {roles[index]}
                   </span>
                   <b className="mt-1 block truncate text-lg font-bold">{group.name}</b>
                   <span className="text-muted-foreground block text-sm">

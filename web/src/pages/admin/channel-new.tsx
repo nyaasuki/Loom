@@ -101,7 +101,7 @@ function Connect({
           key: key || undefined,
           address: address.trim() || undefined,
           provider: relay ? "openai" : provider === OTHER ? code.trim() : provider,
-          rules: { priority: 1, weight: 100, rpm: null, tpm: null, timeout: null, cooldown: null },
+          rules: { weight: 100, rpm: null, tpm: null, timeout: null, cooldown: null },
         });
         await client.invalidateQueries({ queryKey: ["channels"] });
         onMade(made.id);
@@ -251,6 +251,7 @@ function Sell({ channel }: { channel: Channel }) {
           note: "",
           ratio: Number(ratio) || 0,
           channels: [channel.id],
+          together: [],
           enabled: true,
           selectable: true,
           automatic: true,

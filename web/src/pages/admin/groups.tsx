@@ -9,6 +9,8 @@ import { Stage } from "@/dots/stage.tsx";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Channel, type Group, queries, type Tag } from "@/lib/data";
 import { count } from "@/lib/format";
+import { tagName } from "@/lib/groups.ts";
+import { shadowOf, workingChannels, workingModels } from "@/lib/serving.ts";
 import { groupMap } from "@/pictures/map.tsx";
 import { Badge, Page } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
@@ -68,8 +70,8 @@ function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly 
       name,
       label: (
         <span className="text-foreground inline-flex items-center gap-2 font-semibold">
-          <TagMark name={name} />
-          <span className="max-md:sr-only">{name}</span>
+          {name ? <TagMark name={name} /> : null}
+          <span className={name ? "max-md:sr-only" : undefined}>{tagName(name)}</span>
         </span>
       ),
     })),
@@ -89,11 +91,13 @@ function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly 
     })),
     behind.map((channel) => ({
       id: channel.id,
-      enabled: channel.enabled,
+      enabled: workingModels(channel).length > 0,
       label: (
         <span className="inline-flex max-w-full items-center gap-2">
           <Icon icon={channel.icon} name={channel.name} size="sm" className="bg-card! max-md:hidden" />
-          <b className={cn("truncate font-semibold", channel.enabled && "text-foreground")}>{channel.name}</b>
+          <b className={cn("truncate font-semibold", workingModels(channel).length > 0 && "text-foreground")}>
+            {channel.name}
+          </b>
         </span>
       ),
     })),
@@ -131,7 +135,14 @@ function Rows({
       ) : null}
       <ul ref={list}>
         {sorted.map((group, index) => {
-          const names = group.channels.map((id) => channels?.find((channel) => channel.id === id)?.name ?? "未知渠道");
+          const names = group.channels.map((id) => {
+            const channel = channels?.find((other) => other.id === id);
+            if (!channel) return channels ? "未知渠道" : "";
+            const fault = !channel.enabled ? "已停用" : workingModels(channel).length === 0 ? "没有模型" : null;
+            return fault ? `${channel.name}（${fault}）` : channel.name;
+          });
+          const empty = group.enabled && names.length > 0 && channels && workingChannels(group, channels).length === 0;
+          const shadow = channels ? shadowOf(group, groups, channels) : null;
           const done = work?.find((item) => item.group === group.id);
           return (
             <li
@@ -161,12 +172,16 @@ function Rows({
               <b className="text-brand text-[19px] font-semibold max-lg:text-right">{ratioText(group.ratio)}</b>
               <div className="min-w-0 max-lg:col-span-3">
                 <span className="flex flex-wrap items-center gap-1.5">
+                  {empty ? <Badge tone="bad">没有可用模型</Badge> : null}
                   {done?.down ? <Badge tone="bad">现在连不上</Badge> : null}
                   <Tags tags={group.tags} named />
                 </span>
                 <span className={cn("block truncate text-sm", names.length > 0 && "text-muted-foreground")}>
                   {names.length > 0 ? names.join("，") : <Badge tone="warn">还没有渠道</Badge>}
                 </span>
+                {shadow ? (
+                  <span className="text-destructive block text-sm">可用渠道均在 {shadow.name} 中，不能作备用</span>
+                ) : null}
                 {done ? (
                   <span className="text-muted-foreground block text-sm">近 7 天回答 {count(done.answered)} 次</span>
                 ) : null}

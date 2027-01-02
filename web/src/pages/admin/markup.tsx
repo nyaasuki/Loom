@@ -11,7 +11,7 @@ import { useToast } from "@/components/ui/toast";
 import { Glyph } from "@/dots/glyph.tsx";
 import { Stage } from "@/dots/stage.tsx";
 import { cn } from "@/lib/cn.ts";
-import { actions, type FullTag, type Markup, queries } from "@/lib/data";
+import { actions, type FullTag, type Markup, type MarkupChange, queries } from "@/lib/data";
 import { money } from "@/lib/format";
 import { coins } from "@/pictures/coins.ts";
 import { Notice, Page } from "@/ui/basics";
@@ -39,7 +39,7 @@ const isWrong = ({ percent, fee }: Row) =>
 
 export function MarkupPage() {
   const { data, error } = useQuery(queries.tags());
-  if (data) return <Tags key={JSON.stringify(data)} tags={data.items} other={data.other} />;
+  if (data) return <Tags key={JSON.stringify(data)} tags={data.items} other={data.other} changes={data.changes} />;
   return (
     <Page title="标签与加价。" lead="正在读取。">
       {error ? <LoadError error={error} /> : <Loading />}
@@ -47,7 +47,7 @@ export function MarkupPage() {
   );
 }
 
-function Tags({ tags, other }: { tags: readonly FullTag[]; other: Markup }) {
+function Tags({ tags, other, changes }: { tags: readonly FullTag[]; other: Markup; changes: readonly MarkupChange[] }) {
   const client = useQueryClient();
   const toast = useToast();
   const saved = useMemo(
@@ -200,6 +200,7 @@ function Tags({ tags, other }: { tags: readonly FullTag[]; other: Markup }) {
         flight={{ ms: 320, spread: 60 }}
         className="h-[clamp(200px,32vh,300px)]"
       />
+      {changes.length > 0 ? <Convert changes={changes} /> : null}
       {extra === -1 && fee === 0 ? <Notice tone="warn">下调 100%，这些模型将免费。</Notice> : null}
       <section>
         <p className="text-muted-foreground mb-4">按模型名称匹配。符合多个标签时，用排在最前的一个。</p>
@@ -228,5 +229,47 @@ function Tags({ tags, other }: { tags: readonly FullTag[]; other: Markup }) {
         />
       ) : null}
     </Page>
+  );
+}
+
+const markupText = ({ percentage, fixed_amount }: Markup) =>
+  `${percentage > 0 ? "+" : ""}${Number((percentage * 100).toFixed(2))}%${
+    fixed_amount > 0 ? `，每次 ${money(fixed_amount)}` : ""
+  }`;
+
+/** Earlier versions kept a markup for each provider. Those hold until an administrator agrees to new prices. */
+function Convert({ changes }: { changes: readonly MarkupChange[] }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const convert = useMutation({
+    mutationFn: actions.convertMarkups,
+    onSuccess: async () => {
+      await client.invalidateQueries();
+      toast("已改为按标签加价");
+    },
+    onError: (error) => toast(`没有保存：${error.message}`),
+  });
+  return (
+    <section aria-label="旧的加价" data-on="panel" className="bg-secondary rounded-[24px] px-6 py-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <span className="leading-snug">
+          <b className="block font-semibold">旧版按供应商的加价仍在生效</b>
+          <span className="text-muted-foreground block text-sm">改为按标签后，以下模型的价格会变化。</span>
+        </span>
+        <Button busy={convert.isPending} onClick={() => convert.mutate()}>
+          改为按标签加价
+        </Button>
+      </div>
+      <ul className="mt-4 max-h-72 overflow-y-auto">
+        {changes.map(({ model, before, after }, index) => (
+          <li key={index} className="flex min-h-11 items-center justify-between gap-4 border-t">
+            <b className="min-w-0 truncate font-semibold">{model}</b>
+            <span className="whitespace-nowrap">
+              {markupText(before)} 改为 {markupText(after)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

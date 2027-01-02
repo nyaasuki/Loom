@@ -5,7 +5,9 @@ import { errorMessage, stream, translate } from "./api.ts";
 import { csv } from "./csv.ts";
 import { daysIn, lastDays, money, perMillion } from "./format.ts";
 import { deviceName } from "./device.ts";
-import { landing, lanesOf, move, withLane, words } from "./groups.ts";
+import { covers, landing, lanesOf, move, standings, withLane, words } from "./groups.ts";
+import type { Channel, Group } from "./data.ts";
+import { faultOf, inTurn, shadowOf, workingChannels } from "./serving.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
 import { parseSession } from "./session.ts";
 
@@ -134,6 +136,46 @@ test("a tag that came after a key's own order follows the administrator", () => 
   const lanes = lanesOf(old, groups, tags);
   assert.deepEqual(lanes[1], { tag: "gpt", ids: ["c"], own: false });
   assert.deepEqual(withLane(old, lanes, "deepseek", ["a"]), { groups: null, tags: { deepseek: ["a"] } });
+});
+
+test("a group is a backup only with a source of its own", () => {
+  const groups = [
+    { id: "a", sources: { gpt: [0] } },
+    { id: "b", sources: { gpt: [0] } },
+    { id: "c", sources: { gpt: [0, 1] } },
+    { id: "d", sources: { gpt: [] } },
+  ];
+  assert.deepEqual(standings(["a", "b", "c", "d", "gone"], "gpt", groups), ["works", "same", "works", "idle", "idle"]);
+  assert.deepEqual(standings(["c", "a"], "gpt", groups), ["works", "same"]);
+});
+
+test("words of a tag match as on the server", () => {
+  assert.ok(covers(["claude"], "Claude-Opus-5"));
+  assert.ok(covers(["O3"], "openai/o3-mini"));
+  assert.ok(!covers(["o3"], "max-pro3"));
+  assert.ok(!covers(["claude"], "gpt-5"));
+});
+
+test("a channel in two groups counts for the first one", () => {
+  const channel = (id: string, models = [{ name: "gpt-5", blocked: false }], enabled = true) =>
+    ({ id, enabled, models }) as unknown as Channel;
+  const group = (id: string, channels: string[], together: string[] = [], automatic = true) =>
+    ({ id, channels, together, automatic, enabled: true }) as unknown as Group;
+  const [a, b, empty, off] = [channel("a"), channel("b"), channel("c", []), channel("d", undefined, false)];
+  const channels = [a, b, empty, off];
+  const groups = [group("first", ["a"]), group("second", ["a", "c", "d"]), group("third", ["b", "a"])];
+  assert.deepEqual(workingChannels(groups[1]!, channels), [a]);
+  assert.equal(shadowOf(groups[1]!, groups, channels)?.id, "first");
+  assert.equal(shadowOf(groups[2]!, groups, channels), null, "the third has a channel of its own");
+  const order = (items: readonly Group[]) => inTurn([b, a], items).map(({ channel, step }) => [channel.id, step]);
+  const list = (...steps: [string, number][]) => steps;
+  assert.deepEqual(order(groups), list(["a", 0], ["b", 1]), "the group comes before the order in a later one");
+  assert.deepEqual(order([group("x", ["b", "a"])]), list(["b", 0], ["a", 1]));
+  assert.deepEqual(order([group("x", ["b", "a"], ["a"])]), list(["b", 0], ["a", 0]));
+  assert.deepEqual(order([group("x", ["a"]), group("y", ["b"], [], false)]), list(["a", 0]));
+  assert.equal(faultOf(empty, groups), "没有模型");
+  assert.equal(faultOf(b, [groups[0]!]), "没有加入分组");
+  assert.equal(faultOf(a, groups), null);
 });
 
 test("devices are named by browser and system", () => {

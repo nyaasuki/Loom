@@ -91,12 +91,17 @@ const groupSchema = z.object({
   /** The tags of the models it offers. Nobody sets them by hand. */
   tags: z.array(z.string()),
   automatic: z.boolean(),
+  /** What can answer for each tag now. Groups that share a number fail together. */
+  sources: z.record(z.string(), z.array(z.number())),
 });
 /** What a user may know about a group. Its channels are for administrators. */
 export type OfferedGroup = z.output<typeof groupSchema>;
 
 const fullGroupSchema = groupSchema.extend({
+  /** In the order in which they are tried. */
   channels: z.array(z.string()),
+  /** Those that share requests with the one before them. */
+  together: z.array(z.string()),
   enabled: z.boolean(),
   selectable: z.boolean(),
   /** Who may use it although it is not open to everyone. */
@@ -114,9 +119,15 @@ const fullTagSchema = tagSchema.extend({
   models: z.array(z.string()),
 });
 export type FullTag = z.output<typeof fullTagSchema>;
+
+const markupSchema = z.object({ percentage: z.number(), fixed_amount: z.number() });
+/** A model whose price changes when the markups by provider are turned into markups by tag. */
+const markupChangeSchema = z.object({ model: z.string(), before: markupSchema, after: markupSchema });
+export type MarkupChange = z.output<typeof markupChangeSchema>;
 export type Markup = NonNullable<FullTag["markup"]>;
-export type TagForm = Omit<FullTag, "models">;
-export type GroupForm = Omit<Group, "id" | "tags">;
+/** was is the name before, so that keys keep their order for the tag. */
+export type TagForm = Omit<FullTag, "models"> & { was?: string };
+export type GroupForm = Omit<Group, "id" | "tags" | "sources">;
 
 const keysSchema = z.object({ keys: z.array(keySchema), total_count: z.number().nullish() });
 
@@ -353,7 +364,7 @@ const channelSchema = z.object({
   enabled: z.boolean(),
   address: text,
   key_hint: text,
-  rules: z.object({ priority: z.number(), weight: z.number(), rpm: num, tpm: num, timeout: num, cooldown: num }),
+  rules: z.object({ weight: z.number(), rpm: num, tpm: num, timeout: num, cooldown: num }),
   models: z.array(modelSchema),
   /** Null until automatic updates are turned on for the first time. */
   follow: z
@@ -917,7 +928,8 @@ export const queries = {
           "/loom/api/admin/tags",
           z.object({
             items: z.array(fullTagSchema),
-            other: z.object({ percentage: z.number(), fixed_amount: z.number() }),
+            other: markupSchema,
+            changes: z.array(markupChangeSchema),
           }),
         ),
     }),
@@ -1094,6 +1106,7 @@ export const actions = {
   /** Replaces all tags. Their order decides which one a model gets. */
   saveTags: (tags: readonly TagForm[], other: Markup) =>
     request("/loom/api/admin/tags", anything, { method: "PUT", body: { items: tags, other } }),
+  convertMarkups: () => request("/loom/api/admin/tags/convert", anything, { method: "POST" }),
   createChannel: (channel: ChannelForm & { provider: string }) =>
     request("/loom/api/admin/channels", z.object({ id: z.string() }), { method: "POST", body: channel }),
   updateChannel: (id: string, channel: ChannelForm) =>

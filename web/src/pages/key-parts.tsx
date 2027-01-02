@@ -15,7 +15,7 @@ import { bigMark } from "@/dots/shapes.ts";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Key, type OfferedGroup, type Scope, type Tag, teamOf } from "@/lib/data";
 import { clock, money, when } from "@/lib/format";
-import { lanesOf } from "@/lib/groups.ts";
+import { lanesOf, tagName } from "@/lib/groups.ts";
 import { currentSession } from "@/lib/session.ts";
 import { Badge, Field, TextField } from "@/ui/basics";
 import { CopyField, Dialog, FormDialog } from "@/ui/dialog";
@@ -282,8 +282,8 @@ export function Ways({
       className="hover:bg-accent flex min-h-[42px] min-w-0 items-center gap-3 rounded-[14px] px-2.5 transition-colors"
     >
       <span className="text-muted-foreground flex w-26 shrink-0 items-center gap-2 text-[15px]">
-        <TagMark name={tag} />
-        <span className="truncate">{tag}</span>
+        {tag ? <TagMark name={tag} /> : null}
+        <span className="truncate">{tagName(tag)}</span>
       </span>
       <span className="inline-flex min-w-0 items-center overflow-hidden">
         {ids.slice(0, SHOWN).map((id, index) => {

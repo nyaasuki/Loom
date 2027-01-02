@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Danger } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
 import { actions, type FullTag, type Markup, queries, type TagForm } from "@/lib/data";
-import { words } from "@/lib/groups.ts";
+import { covers, words } from "@/lib/groups.ts";
 import { TextField } from "@/ui/basics";
 import { FormDialog } from "@/ui/dialog";
 import { IconField } from "@/ui/icon";
@@ -30,9 +30,7 @@ export function TagSheet({
   const art = useIconArt(icon, name);
   const models = useQuery(queries.models()).data ?? [];
   const typed = words(text);
-  const hits = [...new Set(models.map((model) => model.name))].filter((model) =>
-    typed.some((word) => model.toLowerCase().includes(word.toLowerCase())),
-  );
+  const hits = [...new Set(models.map((model) => model.name))].filter((model) => covers(typed, model));
   return (
     <FormDialog
       title={tag ? "设置标签" : "新建标签"}
@@ -43,7 +41,7 @@ export function TagSheet({
       disabled={typed.length === 0}
       onClose={onClose}
       onSubmit={() => {
-        const form = { name: name.trim(), icon, keywords: typed, markup: tag?.markup ?? null };
+        const form = { name: name.trim(), icon, keywords: typed, markup: tag?.markup ?? null, was: tag?.name };
         // A new tag goes first. It is usually narrower than the ones that are there.
         return actions.saveTags(
           tag ? tags.map((item) => (item === tag ? form : plain(item))) : [form, ...tags.map(plain)],

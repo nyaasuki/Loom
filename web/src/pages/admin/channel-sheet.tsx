@@ -77,7 +77,6 @@ function Rules({
   const toast = useToast();
   const [key, setKey] = useState("");
   const [address, setAddress] = useState(channel.address ?? "");
-  const [priority, setPriority] = useState(String(channel.rules.priority));
   const [weight, setWeight] = useState(String(channel.rules.weight));
   const [caps, setCaps] = useState(() => ({
     rpm: limitText(channel.rules.rpm),
@@ -96,7 +95,6 @@ function Rules({
           ...(key ? { key } : {}),
           ...(address.trim() ? { address: address.trim() } : {}),
           rules: {
-            priority: Number(priority),
             weight: Number(weight),
             rpm: asLimit(caps.rpm),
             tpm: asLimit(caps.tpm),
@@ -149,18 +147,8 @@ function Rules({
         </summary>
         <div className="mt-2 grid grid-cols-2 gap-4">
           <TextField
-            label="优先级"
-            hint="数字小的优先"
-            type="number"
-            min="1"
-            max="100"
-            required
-            value={priority}
-            onChange={(event) => setPriority(event.target.value)}
-          />
-          <TextField
             label="权重"
-            hint="同优先级按权重分配"
+            hint="分组内多个渠道分摊请求时使用"
             type="number"
             min="1"
             max="1000"
@@ -236,8 +224,10 @@ function Models({ channel }: { channel: Channel }) {
                     <span className="min-w-0 flex-1">
                       <b className="block truncate font-semibold">{model.name}</b>
                       <span className="text-muted-foreground block truncate text-sm">{model.target}</span>
-                      {model.blocked ? (
-                        <span className="text-destructive block text-sm">{pausedText(model.paused)}</span>
+                      {model.blocked || !channel.enabled ? (
+                        <span className="text-destructive block text-sm">
+                          {model.blocked ? pausedText(model.paused) : "渠道已停用"}
+                        </span>
                       ) : null}
                     </span>
                     <Button

@@ -26,6 +26,7 @@ const names: readonly (readonly [RegExp, string])[] = [
   [/^PUT \/loom\/api\/admin\/groups\//, "修改了分组"],
   [/^DELETE \/loom\/api\/admin\/groups\//, "删除了分组"],
   [/^PUT \/loom\/api\/admin\/tags$/, "修改了标签与加价"],
+  [/^POST \/loom\/api\/admin\/tags\/convert$/, "把供应商加价改成了标签加价"],
   [/^DELETE \/loom\/api\/admin\/tags$/, "删除了标签"],
   [/^PUT \/loom\/api\/admin\/keys\/[^/]+\/groups$/, "改了密钥的线路"],
   [/^PUT \/loom\/api\/admin\/users\/groups$/, "改了用户能用的分组"],

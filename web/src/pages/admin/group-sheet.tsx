@@ -14,7 +14,7 @@ import { FormDialog } from "@/ui/dialog";
 import { Icon, IconField } from "@/ui/icon";
 import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
 import { ratioText, Tags } from "../group-parts";
-import { RatioField } from "./group-fields.tsx";
+import { ChannelOrder, RatioField } from "./group-fields.tsx";
 import { iconAt } from "./icon-art.ts";
 import { PriceExample } from "./price-example.tsx";
 
@@ -50,7 +50,7 @@ export const tagsOf = (channels: readonly Channel[], ids: readonly string[]) => 
   ...new Set(
     channels
       .filter((channel) => ids.includes(channel.id))
-      .flatMap((channel) => channel.models.filter((model) => !model.blocked).flatMap((model) => model.tag ?? [])),
+      .flatMap((channel) => channel.models.map((model) => model.tag ?? "")),
   ),
 ];
 
@@ -70,6 +70,7 @@ export function GroupSheet({
   const [note, setNote] = useState(group?.note ?? "");
   const [ratio, setRatio] = useState(String(group?.ratio ?? 1));
   const [behind, setBehind] = useState<readonly string[]>(group?.channels ?? []);
+  const [together, setTogether] = useState<readonly string[]>(group?.together ?? []);
   const [access, setAccess] = useState<Access>(
     !group || (group.enabled && group.selectable) ? "all" : group.enabled ? "some" : "off",
   );
@@ -100,6 +101,7 @@ export function GroupSheet({
           note: note.trim(),
           ratio: times,
           channels: [...behind],
+          together: together.filter((id) => behind.indexOf(id) > 0),
           enabled: access !== "off",
           selectable: access === "off" ? group?.selectable ?? true : access === "all",
           members: [...members],
@@ -165,6 +167,15 @@ export function GroupSheet({
           <p className="text-muted-foreground">还没有渠道。</p>
         )}
       </fieldset>
+      {behind.length > 1 ? (
+        <ChannelOrder
+          ids={behind}
+          together={together}
+          channels={channels}
+          onOrder={setBehind}
+          onTogether={setTogether}
+        />
+      ) : null}
       <RatioField value={ratio} onChange={setRatio} />
       {ratio !== "" && times === 0 ? <Notice tone="warn">倍率为 0，此分组免费。</Notice> : null}
       <PriceExample channels={behind} ratio={times} />

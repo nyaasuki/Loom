@@ -1,15 +1,19 @@
 /** Group views shared by both consoles. */
 import { useQuery } from "@tanstack/react-query";
 import { type OfferedGroup, queries } from "@/lib/data";
+import { tagName } from "@/lib/groups.ts";
 import { currentSession } from "@/lib/session.ts";
 import { Icon } from "@/ui/icon";
+
+/** Only administrators see groups that are switched off. */
+export type KnownGroup = OfferedGroup & { enabled?: boolean };
 
 /** Users get the groups they may choose, administrators get all of them. */
 export function useGroups(all: boolean) {
   const offered = useQuery({ ...queries.offeredGroups(), enabled: !all });
   const every = useQuery({ ...queries.groups(), enabled: all });
   const { data, error } = all ? every : offered;
-  return { groups: data?.items as readonly OfferedGroup[] | undefined, tags: data?.tags, error };
+  return { groups: data?.items as readonly KnownGroup[] | undefined, tags: data?.tags, error };
 }
 
 export const ratioText = (ratio: number) => `${ratio} 倍`;
@@ -41,9 +45,9 @@ export function Tags({ tags, named = false }: { tags: readonly string[]; named?:
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
       {tags.map((name) => (
-        <span key={name} title={name} className="inline-flex items-center gap-1.5">
-          <TagMark name={name} />
-          {named ? name : <span className="sr-only">{name}</span>}
+        <span key={name} title={tagName(name)} className="inline-flex items-center gap-1.5">
+          {name ? <TagMark name={name} /> : null}
+          {named || !name ? tagName(name) : <span className="sr-only">{name}</span>}
         </span>
       ))}
     </span>

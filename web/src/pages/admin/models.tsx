@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn.ts";
-import { actions, type Group, type Model, queries } from "@/lib/data";
+import { actions, type Channel, type Group, type Model, queries } from "@/lib/data";
 import { count, perMillion } from "@/lib/format";
 import { Badge, Page } from "@/ui/basics";
 import { Loading, LoadError } from "@/ui/table";
@@ -25,20 +25,30 @@ const shows = [
 ] as const;
 
 /** One name that users call, with everything that can answer it. */
-export type Named = { name: string; tag: string | null; sources: readonly Model[] };
+export type Named = {
+  name: string;
+  tag: string | null;
+  sources: readonly Model[];
+  /** The sources that answer: switched on, in a channel that is switched on too. */
+  working: readonly Model[];
+};
 
-function byName(models: readonly Model[]): Named[] {
+function byName(models: readonly Model[], channels: readonly Channel[]): Named[] {
+  const off = new Set(channels.filter((channel) => !channel.enabled).map((channel) => channel.id));
   const found = new Map<string, Model[]>();
   for (const model of models) found.set(model.name, [...(found.get(model.name) ?? []), model]);
-  return [...found].map(([name, sources]) => ({ name, tag: sources[0]?.tag ?? null, sources }));
+  return [...found].map(([name, sources]) => ({
+    name,
+    tag: sources[0]?.tag ?? null,
+    sources,
+    working: sources.filter((model) => !model.blocked && !(model.channel && off.has(model.channel))),
+  }));
 }
 
 /** What a million output tokens cost in each group that has the model. */
-export const groupPrices = ({ sources }: Named, groups: readonly Group[]) =>
+export const groupPrices = ({ working }: Named, groups: readonly Group[]) =>
   groups.flatMap((group) => {
-    const from = sources.filter(
-      (model) => !model.blocked && model.channel !== null && group.channels.includes(model.channel),
-    );
+    const from = working.filter((model) => model.channel !== null && group.channels.includes(model.channel));
     const { markup, input, output } = from.find((model) => model.priced) ?? from[0] ?? {};
     if (!markup) return [];
     const final = (price: number | null | undefined) =>
@@ -59,9 +69,9 @@ export function AdminModels() {
   const needle = useDeferredValue(search.trim().toLowerCase());
   const failed = (model: Model) => !model.blocked && probeText(probes.get(model.id), healthOf(model.id)).bad;
   const channelName = (model: Model) => channels.find((channel) => channel.id === model.channel)?.name ?? "未归入渠道";
-  const all = byName(data ?? []);
+  const all = byName(data ?? [], channels);
   const rows = all.filter(
-    ({ name, sources }) =>
+    ({ name, sources, working }) =>
       [name, ...sources.flatMap((model) => [model.target, channelName(model)])]
         .join(" ")
         .toLowerCase()
@@ -70,12 +80,12 @@ export function AdminModels() {
         (show === "unpriced"
           ? sources.some((model) => !model.priced)
           : show === "off"
-            ? sources.every((model) => model.blocked)
+            ? working.length === 0
             : sources.some(failed))),
   );
   const on = data?.filter((model) => !model.blocked) ?? [];
-  const used = all.filter(({ sources }) => sources.some((model) => !model.blocked));
-  const unpriced = used.filter(({ sources }) => sources.some((model) => !model.priced && !model.blocked)).length;
+  const used = all.filter(({ working }) => working.length > 0);
+  const unpriced = used.filter(({ working }) => working.some((model) => !model.priced)).length;
   const testing = on.filter((model) => probes.get(model.id)?.busy).length;
   const chosen = all.find(({ name }) => name === open);
   const testAll = async () => {
@@ -196,7 +206,9 @@ function ModelRow({
   const base = sources.find((model) => model.priced);
   const finals = groupPrices(row, groups).flatMap(({ output }) => (output === null ? [] : [output]));
   const [low, high] = [Math.min(...finals), Math.max(...finals)];
-  const faded = cn("min-w-0 transition-opacity", !on && "opacity-45");
+  // Switched on, but every channel it comes from is not.
+  const closed = on && !toggle.isPending && row.working.length === 0;
+  const faded = cn("min-w-0 transition-opacity", (!on || closed) && "opacity-45");
   const note = "text-muted-foreground block truncate text-sm";
   return (
     <li
@@ -238,13 +250,17 @@ function ModelRow({
           {failed > 0 ? `${count(failed)} 个渠道连接失败` : `${count(channels.length)} 个渠道`}
         </span>
       </div>
-      <Switch
-        className="max-lg:col-start-2 max-lg:row-start-1"
-        checked={on}
-        disabled={toggle.isPending || editable.length === 0}
-        aria-label={`启用 ${name}`}
-        onCheckedChange={(next) => toggle.mutate(next)}
-      />
+      {closed ? (
+        <Badge tone="warn">渠道已停用</Badge>
+      ) : (
+        <Switch
+          className="max-lg:col-start-2 max-lg:row-start-1"
+          checked={on}
+          disabled={toggle.isPending || editable.length === 0}
+          aria-label={`启用 ${name}`}
+          onCheckedChange={(next) => toggle.mutate(next)}
+        />
+      )}
       <Button size="sm" variant="secondary" className="justify-self-start" aria-label={`设置 ${name}`} onClick={onOpen}>
         设置
       </Button>

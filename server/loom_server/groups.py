@@ -100,54 +100,54 @@ class UserAccess(BaseModel):
 async def listed() -> Row:
     await routing.reread()
     plan: Final = await routing.plan()
+    groups: Final = tuple(plan.groups.values())
     return {
         "items": [
             {
-                **_shown(plan, group),
+                **shown,
                 "channels": list(group.channels),
                 "together": _together(group),
                 "enabled": group.enabled,
                 "selectable": group.selectable,
                 "members": sorted(user for (user, held), may in plan.access.items() if held == group.id and may),
             }
-            for group in plan.groups.values()
+            for group, shown in zip(groups, _shown(plan, groups), strict=True)
         ],
-        "tags": _tags(plan, tuple(plan.groups.values())),
+        "tags": _tags(plan, groups),
     }
 
 
 async def offered(user_id: str) -> Row:
-    """What a user may know. Channels are left out.
-
-    sources numbers what can answer for each tag right now. Two groups with the same number depend on the same channel,
-    so one is no backup for the other. The numbers mean nothing outside this answer.
-    """
+    """What a user may know. Channels are left out."""
     plan: Final = await routing.plan()
     usable: Final = tuple(group for group in plan.groups.values() if plan.open_to(group, (user_id,)))
+    return {"items": _shown(plan, usable), "tags": _tags(plan, usable)}
+
+
+def _shown(plan: routing.Plan, groups: Sequence[routing.Group]) -> list[Row]:
+    """sources numbers what can answer for each tag right now.
+
+    Groups with the same number depend on the same channel, so one is no backup for the other. The numbers mean nothing
+    outside this answer.
+    """
     numbers: Final[dict[str, int]] = {}
 
     def sources(group: routing.Group, kind: str) -> list[int]:
         return [numbers.setdefault(channel, len(numbers)) for channel in sorted(plan.sources(group, kind))]
 
-    return {
-        "items": [
-            {**_shown(plan, group), "sources": {kind: sources(group, kind) for kind in plan.kinds(group)}}
-            for group in usable
-        ],
-        "tags": _tags(plan, usable),
-    }
-
-
-def _shown(plan: routing.Plan, group: routing.Group) -> Row:
-    return {
-        "id": group.id,
-        "name": group.name,
-        "icon": group.icon,
-        "note": group.note,
-        "ratio": group.ratio,
-        "tags": plan.kinds(group),
-        "automatic": group.automatic,
-    }
+    return [
+        {
+            "id": group.id,
+            "name": group.name,
+            "icon": group.icon,
+            "note": group.note,
+            "ratio": group.ratio,
+            "tags": plan.kinds(group),
+            "automatic": group.automatic,
+            "sources": {kind: sources(group, kind) for kind in plan.kinds(group)},
+        }
+        for group in groups
+    ]
 
 
 def _together(group: routing.Group) -> list[str]:

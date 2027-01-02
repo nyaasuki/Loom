@@ -180,6 +180,9 @@ function Sources({ row, channels }: { row: Named; channels: readonly Channel[] }
               <span className="min-w-0 flex-1">
                 <b className="block truncate font-semibold">{name}</b>
                 <span className="text-muted-foreground block truncate text-sm">{model.target}</span>
+                {channel && !channel.enabled ? (
+                  <span className="text-destructive block text-sm">渠道已停用</span>
+                ) : null}
               </span>
               <Button
                 size="sm"
