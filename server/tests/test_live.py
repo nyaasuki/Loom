@@ -420,17 +420,21 @@ def test_a_user_changes_only_their_own_keys(proxy: Proxy, new_user: NewUser) -> 
 
 
 def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) -> None:
-    setting = "/loom/api/admin/markup"
-    before = proxy.admin.get("/config/cost_margin_config").raise_for_status().json()["values"]
-    provider = next(m for m in proxy.admin.get("/loom/api/admin/models").json()["items"] if m["name"] == proxy.model)[
-        "provider"
-    ]
+    """Every kind of markup on a model of the test's own tag, and on all others."""
+    setting = "/loom/api/admin/tags"
+    listed = proxy.admin.get(setting).raise_for_status().json()
+    fields = ("name", "icon", "keywords", "markup")
+    before = [{field: tag[field] for field in fields} for tag in listed["items"]]
+    name = f"test{uuid.uuid4().hex[:8]}"
     user_id = new_user(None)
     key = proxy.key_for(user_id)
 
-    def with_margin(margin: dict[str, object]) -> tuple[dict[str, object], float]:
-        body = {name: {"percentage": value} if isinstance(value, float) else value for name, value in margin.items()}
-        proxy.admin.put(setting, json=body).raise_for_status()
+    def save(own: dict[str, float] | None, other: dict[str, float]) -> httpx.Response:
+        mine = {"name": name, "keywords": [proxy.model], "markup": own}
+        return proxy.admin.put(setting, json={"items": [mine, *before], "other": other})
+
+    def with_markup(own: dict[str, float] | None, other: dict[str, float]) -> tuple[dict[str, object], float]:
+        save(own, other).raise_for_status()
         spent = proxy.balance(user_id)["spend"]
         assert proxy.chat(key) == 200
         time.sleep(0.5)
@@ -441,38 +445,34 @@ def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) ->
         return shown, proxy.balance(user_id)["spend"] - spent
 
     try:
-        plain, cost = with_margin({})
+        plain, cost = with_markup(None, {})
         assert plain["fee"] == 0
-        for margin, factor, fee in (
-            ({"global": 1.0}, 2, 0),
-            ({"global": 1.0, provider: 0.5}, 1.5, 0),
-            ({provider: {"percentage": 0.5, "fixed_amount": 0.001}}, 1.5, 0.001),
-            ({"global": -0.25}, 0.75, 0),
-            ({"global": 1.0, provider: {"percentage": -0.5, "fixed_amount": 0.001}}, 0.5, 0.001),
-            ({"global": -1.0}, 0, 0),
+        for own, other, factor, fee in (
+            (None, {"percentage": 1}, 2, 0),
+            ({"percentage": 0.5}, {"percentage": 1}, 1.5, 0),
+            ({"percentage": 0.5, "fixed_amount": 0.001}, {}, 1.5, 0.001),
+            (None, {"percentage": -0.25}, 0.75, 0),
+            ({"percentage": -0.5, "fixed_amount": 0.001}, {"percentage": 1}, 0.5, 0.001),
+            ({"percentage": -1, "fixed_amount": 0.001}, {}, 0, 0.001),
+            (None, {"percentage": -1}, 0, 0),
         ):
-            shown, billed = with_margin(margin)
+            shown, billed = with_markup(own, other)
             assert shown["input"] == pytest.approx(plain["input"] * factor)
             assert shown["output"] == pytest.approx(plain["output"] * factor)
             assert shown["fee"] == pytest.approx(fee)
             assert billed == pytest.approx(cost * factor + fee, rel=1e-3)
-            listed = next(
-                m for m in proxy.admin.get("/loom/api/admin/models").json()["items"] if m["name"] == proxy.model
-            )
-            assert (listed["input"], listed["markup"]["factor"]) == (pytest.approx(plain["input"]), factor)
-        for refused, status in (
-            ({"global": {"percentage": -1.01}}, 422),
-            ({"global": {"percentage": 10.01}}, 422),
-            ({"global": {"fixed_amount": -1}}, 422),
-            ({"no-such-provider": {"percentage": 0.1}}, 400),
-        ):
-            assert proxy.admin.put(setting, json=refused).status_code == status, refused
-        assert proxy.admin.get("/config/cost_margin_config").json()["values"] == {"global": -1}
+            models = proxy.admin.get("/loom/api/admin/models").json()["items"]
+            row = next(model for model in models if model["name"] == proxy.model)
+            assert (row["input"], row["markup"]["factor"]) == (pytest.approx(plain["input"]), factor)
+            assert row["tag"] == name
+        for refused in ({"percentage": -1.01}, {"percentage": 10.01}, {"fixed_amount": -1}, {"rate": 1}):
+            assert save(refused, {}).status_code == 422, refused
+        twice = {"items": [{"name": name.upper(), "keywords": ["x"]}, {"name": name, "keywords": ["x"]}]}
+        assert proxy.admin.put(setting, json=twice).status_code == 422
         with proxy.as_key(key) as client:
-            assert client.put(setting, json={}).status_code in (401, 403)
+            assert client.put(setting, json={"items": []}).status_code in (401, 403)
     finally:
-        restored = {name: value if isinstance(value, dict) else {"percentage": value} for name, value in before.items()}
-        proxy.admin.put(setting, json=restored).raise_for_status()
+        proxy.admin.put(setting, json={"items": before, "other": listed["other"]}).raise_for_status()
 
 
 def test_a_failing_model_is_answered_by_its_backup(proxy: Proxy, new_user: NewUser) -> None:

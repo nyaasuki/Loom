@@ -1,8 +1,8 @@
 """Channels: one provider account with a name, an icon and routing rules, shared by the models added to it.
 
-A channel is a LiteLLM credential, and its settings live in that credential's info. Priority is applied by
-routing, which also skips disabled channels. LiteLLM reads the other rules from each model, so saving a
-channel copies them to its models.
+A channel is a LiteLLM credential, and its settings live in that credential's info. Which channel goes first is up to
+each group, and routing skips disabled ones. LiteLLM reads the rules from each model, so saving a channel copies them to
+its models.
 """
 
 import json
@@ -13,7 +13,7 @@ from typing import Annotated, Final
 from fastapi import HTTPException, Path, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from loom_server import groups, official, routing, upstream
+from loom_server import groups, official, pricing, routing, upstream
 from loom_server.icons import Icon
 from loom_server.upstream import Row, call_as
 
@@ -28,11 +28,10 @@ FROM "LiteLLM_CredentialsTable" WHERE credential_info ? 'loom_channel' ORDER BY 
 
 
 class Rules(BaseModel):
-    """Lower priorities go first. Weight shares requests among channels of the same priority."""
+    """Weight shares requests among channels whose turn comes at the same time."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    priority: int = Field(default=1, ge=1, le=100)
     weight: int = Field(default=1, ge=1, le=1000)
     rpm: int | None = Field(default=None, ge=1, le=1_000_000_000)
     tpm: int | None = Field(default=None, ge=1, le=1_000_000_000)
@@ -62,12 +61,16 @@ class Settings(BaseModel):
     enabled: bool = True
     rules: Rules = Rules()
 
-    def new_model(self, channel_id: str, name: str, target: str, priced_as: str | None) -> Row:
-        """priced_as is the row of the price table to bill by, where LiteLLM would not find it."""
+    def new_model(self, channel_id: str, name: str, target: str, priced_as: str | None, price: Row | None) -> Row:
+        """priced_as is the row of the price table to bill by, where LiteLLM would not find it.
+
+        price is what an administrator set for this name.
+        """
         params: Final = {
             "model": f"{self.provider}/{target}",
             "litellm_credential_name": channel_id,
             **self.rules.as_patch()["litellm_params"],
+            **(price or {}),
         }
         return {"model_name": name, "litellm_params": params, "model_info": upstream.info_of(priced_as)}
 
@@ -227,9 +230,11 @@ async def add_models(request: Request, channel_id: str, wanted: ChannelModels, m
         if (item.name, f"{settings.provider}/{item.target}") not in present
     )
     _, rows = await official.prices(settings.provider, tuple(target for _, target in added))
+    own: Final = pricing.own_prices(models)
     for name, target in added:
-        model = settings.new_model(channel_id, name, target, rows.get(target))
+        model = settings.new_model(channel_id, name, target, rows.get(target), own.get(name))
         await call_as(request, "POST", "/model/new", json=model)
+    await routing.reread()
     return len(added)
 
 

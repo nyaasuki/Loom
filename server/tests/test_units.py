@@ -13,7 +13,8 @@ from loom_server.google import as_litellm_expects
 from loom_server.migrate import libpq_url
 from loom_server.pricing import configured_model, offered_models, price_rows
 from loom_server.privacy import _reword, opaque_ids
-from loom_server.routing import Channel, Group, Plan
+from loom_server.routing import Group, Markup, Plan, Tag
+from loom_server.tags import converted
 from loom_server.upstream import Asked, Attempt, Candidate, Served
 
 
@@ -69,7 +70,7 @@ def test_a_price_in_steps_is_shown_at_its_highest() -> None:
 
 
 def test_an_emptied_rule_is_removed_from_the_models() -> None:
-    patch = Rules(priority=2, rpm=10).as_patch()
+    patch = Rules(rpm=10).as_patch()
     assert patch["litellm_params"] == {"weight": 1, "rpm": 10}
     assert set(patch["litellm_params_to_remove"]) == {"tpm", "timeout", "cooldown_time"}
 
@@ -86,20 +87,26 @@ def test_icons_are_letters_or_plain_images(icon: str) -> None:
         ChannelForm(name="c", icon=icon)
 
 
+EVERYTHING = frozenset({"gpt-5", "claude-opus", "o3-mini", "other"})
+HELD = {"a": EVERYTHING, "b": EVERYTHING, "c": EVERYTHING, "closed": EVERYTHING, "q": frozenset({"qwen-max"})}
 PLAN = Plan(
     groups={
         group.id: group
         for group in (
-            Group("cheap", "Cheap", 0.5, frozenset({"a", "b"}), ("claude",), automatic=True),
-            Group("stable", "Stable", 1.5, frozenset({"b", "c"}), ("claude", "gpt"), automatic=True),
-            Group("vip", "VIP", 3, frozenset({"c"}), ("gpt",), selectable=False),
-            Group("off", "Off", 1, frozenset({"a"}), enabled=False, automatic=True),
+            Group("cheap", "Cheap", 0.5, {"a": 1, "b": 2}),
+            Group("stable", "Stable", 1.5, {"c": 1, "b": 2}),
+            Group("vip", "VIP", 3, {"c": 1}, selectable=False, automatic=False),
+            Group("off", "Off", 1, {"a": 1}, enabled=False),
+            Group("qwen", "Qwen", 2, {"q": 1}, automatic=False),
         )
     },
-    channels={"a": Channel(1), "b": Channel(2), "c": Channel(1), "closed": Channel(1, enabled=False)},
-    tags={"claude": ("claude",), "gpt": ("gpt", "o3")},
+    channels={"a": True, "b": True, "c": True, "closed": False, "q": True},
+    tags=(Tag("claude", ("claude",), markup=Markup(1.2, 0.01)), Tag("gpt", ("gpt", "o3")), Tag("late", ("gpt-5",))),
+    other=Markup(2),
     access={("friend", "vip"): True, ("barred", "cheap"): False, ("barred boss", "vip"): False},
     admins=frozenset({"boss", "barred boss"}),
+    offers=HELD,
+    live=HELD,
 )
 DEPLOYMENTS = tuple(
     Candidate(*item) for item in {"a1": "a", "a2": "a", "b": "b", "c": "c", "x": "closed", "plain": None}.items()
@@ -134,8 +141,16 @@ def auto(user: str = "u", tried: str = "") -> Asked:
         (asked("vip", user="boss"), "gpt-5", "c", 3),
         (asked("vip", user="barred boss"), "gpt-5", "", None),
         (asked("off", user="boss"), "gpt-5", "", None),
-        (asked("vip", "stable", claude=["cheap"]), "claude-opus", "c", 1.5),
+        (asked("vip", "stable", claude=["cheap"]), "claude-opus", "a1 a2", 0.5),
         (asked("off", "gone"), "gpt-5", "", None),
+        # An order for everything says nothing about a tag that none of its groups has.
+        (asked("qwen"), "gpt-5", "a1 a2", 0.5),
+        (asked("gone"), "gpt-5", "a1 a2", 0.5),
+        (Asked(("u",), ({"groups": None, "tags": {"gpt": ["stable"]}},)), "gpt-5", "c", 1.5),
+        (Asked(("u",), ({"groups": None, "tags": {"gpt": ["stable"]}},)), "claude-opus", "a1 a2", 0.5),
+        (Asked(("u",), ({"groups": None, "tags": {"gpt": ["gone"]}},)), "gpt-5", "", None),
+        (Asked(("u",), ({"groups": None, "tags": {"": ["stable"]}},)), "other", "c", 1.5),
+        (Asked(("u",), (None,)), "gpt-5", "a1 a2", 0.5),
         (asked(), "gpt-5", "", None),
         (Asked(("u",), ("broken",)), "gpt-5", "", None),
         (Asked(("u",), ({"groups": ["stable", "cheap"]}, {"groups": ["cheap"]})), "gpt-5", "a1 a2", 0.5),
@@ -221,11 +236,47 @@ def test_ids_that_hold_a_provider_are_replaced() -> None:
     assert shown == opaque_ids(body)
 
 
-def test_the_highest_ratio_a_key_can_reach_is_held_back() -> None:
-    assert PLAN.highest_ratio(auto()) == 1.5
-    assert PLAN.highest_ratio(asked("cheap")) == 0.5
-    assert PLAN.highest_ratio(asked("vip", "cheap")) == 0.5
-    assert PLAN.highest_ratio(asked("vip", "cheap", user="friend")) == 3
+def test_the_highest_price_a_key_can_reach_is_held_back() -> None:
+    everywhere = ("a", "b", "c", None)
+    assert PLAN.highest(auto(), "gpt-5", everywhere) == 1.5 * 2
+    assert PLAN.highest(auto(), "gpt-5", ("a",)) == 0.5 * 2
+    assert PLAN.highest(asked("cheap"), "claude-opus", everywhere) == pytest.approx(0.5 * 1.2)
+    assert PLAN.highest(asked("vip", "cheap"), "gpt-5", everywhere) == 0.5 * 2
+    assert PLAN.highest(asked("vip", "cheap", user="friend"), "gpt-5", everywhere) == 3 * 2
+
+
+@pytest.mark.parametrize(
+    ("model", "tag"),
+    [("GPT-5", "gpt"), ("o3-mini", "gpt"), ("openai/o3", "gpt"), ("max-pro3", ""), ("claude-gpt", "claude"), ("x", "")],
+)
+def test_a_model_has_the_first_tag_that_covers_it(model: str, tag: str) -> None:
+    assert PLAN.kind_of(model) == tag
+
+
+def test_groups_get_their_tags_from_their_models() -> None:
+    assert PLAN.kinds(PLAN.groups["cheap"]) == ("claude", "gpt", "")
+    assert PLAN.kinds(PLAN.groups["qwen"]) == ("",)
+    assert PLAN.sources(PLAN.groups["cheap"], "gpt") == {"a", "b"}
+
+
+def test_markups_by_provider_become_markups_by_tag() -> None:
+    def model(name: str, provider: str) -> dict[str, object]:
+        return {"name": name, "provider": provider}
+
+    plan = Plan(tags=(Tag("Claude", ("claude",)), Tag("GPT", ("gpt",)), Tag("Qwen", ("qwen",))))
+    models = (model("claude-opus", "anthropic"), model("gpt-5", "openai"), model("llama", "groq"))
+    margins = {"global": 0.1, "anthropic": {"percentage": 0.3, "fixed_amount": 0.01}, "openai": 0.1, "dashscope": 0.5}
+    same = converted(plan, margins, models)
+    assert same.changes == ()
+    assert same.other == Markup(1.1)
+    assert [tag.markup for tag in same.tags] == [Markup(1.3, 0.01), None, Markup(1.5)]
+
+    mixed = converted(plan, margins, (*models, model("claude-opus", "openai"), model("claude-haiku", "openai")))
+    assert mixed.tags[0].markup == Markup(1.3, 0.01)
+    assert [(change["model"], change["before"]["percentage"]) for change in mixed.changes] == [
+        ("claude-opus", 0.1),
+        ("claude-haiku", 0.1),
+    ]
 
 
 def test_each_group_shows_the_highest_price_of_its_channels() -> None:

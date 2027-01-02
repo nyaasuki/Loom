@@ -28,6 +28,6 @@ async def install() -> None:
     operations.record(app)
     google.accept(app)
     route_by_group(routing.pick, routing.permits, routing.trail, failures.kind_of, failures.tell)
-    charge_by_group(routing.charge, routing.trail, routing.highest_ratio)
+    charge_by_group(routing.charge, routing.trail, routing.added_to, routing.highest)
     refuse_used_up_teams()
     jobs.start(app)
