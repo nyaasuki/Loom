@@ -25,9 +25,9 @@ export function Shell() {
   const places = at?.group.pages.filter((page) => page === at.page || !page.only || has[page.only]) ?? [];
   return (
     <>
-      <header className="gutter from-background sticky top-0 z-20 grid grid-cols-[1fr_auto] items-center gap-3 bg-linear-to-b from-72% to-transparent py-3.5 lg:grid-cols-[1fr_auto_1fr]">
-        <MainNav nav={nav} active={at?.group ?? null} />
+      <header className="gutter from-background sticky top-0 z-20 grid grid-cols-[1fr_auto] items-center gap-3 bg-linear-to-b from-72% to-transparent py-3.5 lg:grid-cols-[auto_1fr_auto] lg:gap-7">
         <Logo to={isAdmin ? "/admin" : "/"} />
+        <MainNav nav={nav} active={at?.group ?? null} />
         <AccountChip active={path.startsWith("/account")} />
       </header>
       <CalmNotice />
@@ -103,7 +103,7 @@ function Logo({ to }: { to: string }) {
     <Link
       to={to}
       aria-label="Loom，回到概览"
-      className="flex min-h-11 items-center gap-2.5 text-xl font-bold tracking-tight max-lg:row-start-1"
+      className="flex min-h-11 items-center gap-2.5 justify-self-start text-xl font-bold tracking-tight"
       onClick={(event) => field.ring(event.clientX, event.clientY, "blue", 1.3)}
     >
       <span className="text-brand">
