@@ -324,6 +324,33 @@ async function useGroups(admin, user) {
     await save(admin);
     await item(admin, group).waitFor();
   }
+  // An administrator drags the last group up, and moves it back with the keyboard.
+  const shown = () =>
+    admin
+      .getByRole("region", { name: "分组的顺序" })
+      .getByRole("listitem")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")));
+  const stored = async () => (await call(admin, "GET", "/loom/api/admin/groups")).items.map((entry) => entry.name);
+  const sorted = (request) => request.url().endsWith("/admin/groups/order") && request.ok();
+  const before = await stored();
+  assert.deepEqual(await shown(), before);
+  const grip = item(admin, closed).getByRole("button", { name: /换顺序/ });
+  await grip.scrollIntoViewIfNeeded();
+  const from = await grip.boundingBox();
+  const over = await item(admin, before.at(-2)).boundingBox();
+  const middle = [from.x + from.width / 2, from.y + from.height / 2];
+  await admin.mouse.move(...middle);
+  await admin.mouse.down();
+  await admin.mouse.move(middle[0], over.y + over.height / 4, { steps: 8 });
+  await snap(admin, "admin-groups-dragging");
+  const dragged = [...before.slice(0, -2), closed, before.at(-2)];
+  await Promise.all([admin.waitForResponse(sorted), admin.mouse.up()]);
+  assert.deepEqual(await shown(), dragged);
+  assert.deepEqual(await stored(), dragged, "the new order is stored");
+  await Promise.all([admin.waitForResponse(sorted), grip.press("ArrowDown")]);
+  assert.deepEqual(await shown(), before);
+  assert.deepEqual(await stored(), before);
+
   await admin.getByLabel(`${tag} 的关键词`).fill("claude");
   await admin.getByLabel(`${tag} 的关键词`).press("Enter");
   await admin.getByRole("button", { name: `删除标签 ${tag}` }).waitFor();
@@ -878,6 +905,7 @@ try {
   const wanted = process.env.LOOM_TEST_PARTS?.split(",") ?? Object.keys(parts);
   for (const name of wanted) await parts[name]();
 
+  await user.goto("about:blank"); // An open page would go on asking for requests, and be refused.
   await deleteUser(admin, email, person);
   assert((await chat(key)).status >= 400, "a deleted user's key stops working");
   expectedFailure = true; // The session went with the user.

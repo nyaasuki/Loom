@@ -2,14 +2,12 @@ import { useMemo } from "react";
 import { cn } from "@/lib/cn.ts";
 import { idle, type Scene } from "./field.ts";
 import type { Tint } from "./palette.ts";
-import { mix, palette } from "./palette.ts";
+import { palette } from "./palette.ts";
 import type { Dot } from "./pool.ts";
-import { clamp, comet } from "./pool.ts";
+import { clamp } from "./pool.ts";
 import { useScene, useSize } from "./use-field.ts";
 
-const TAIL = 0.5;
-
-/** A row of dots that are lit from the left. Null means there is no limit, which shows as one light with a tail running along the row. */
+/** A row of dots that are lit from the left. Null means there is no limit, which shows as light running along the row. */
 export function Meter({
   share,
   label,
@@ -47,10 +45,9 @@ export function Meter({
       tick: (pool, i, now, look) => {
         if (pool.g[i] === 0) return;
         if (share === null) {
-          // The light leaves the bar with its whole tail before it comes back.
-          const glow = comet(((idle(now) * 0.0005 + 0.8) % (1 + TAIL)) - pool.s[i]!, TAIL);
-          look.r *= 0.5 + glow * 0.6;
-          look.c = mix(palette.soft, palette.blue, Math.min(1, glow * 1.5));
+          const wave = 0.5 + 0.5 * Math.sin(pool.s[i]! * 16 - idle(now) * 0.004);
+          look.r *= 0.45 + wave * 0.65;
+          look.c = wave > 0.6 ? palette.blue : palette.soft;
         } else if (tint === "coral") look.r *= 1 + 0.25 * Math.sin(idle(now) * 0.007);
         else look.r *= 1 + 0.1 * Math.sin(idle(now) * 0.0026 - pool.s[i]! * 9);
       },

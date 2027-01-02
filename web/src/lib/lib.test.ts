@@ -5,7 +5,7 @@ import { errorMessage, stream, translate } from "./api.ts";
 import { csv } from "./csv.ts";
 import { daysIn, lastDays, money, perMillion } from "./format.ts";
 import { deviceName } from "./device.ts";
-import { covers, lanesOf, move, sharedTags, tagOrder, withLane, without, words } from "./groups.ts";
+import { covers, landing, lanesOf, move, sharedTags, tagOrder, withLane, without, words } from "./groups.ts";
 import { generatePassword, isStrongPassword } from "./password.ts";
 import { parseSession } from "./session.ts";
 
@@ -141,6 +141,21 @@ test("moving and splitting lists", () => {
   assert.deepEqual(move(["a", "b", "c"], 2, 0), ["c", "a", "b"]);
   assert.deepEqual(move(["a", "b"], 0, -1), ["a", "b"]);
   assert.deepEqual(words("claude， gpt、gpt,, 便宜 "), ["claude", "gpt", "便宜"]);
+});
+
+test("a dragged row lands past the rows it is halfway over", () => {
+  const rows = [
+    { top: 0, height: 100 },
+    { top: 100, height: 60 },
+    { top: 160, height: 100 },
+  ];
+  assert.equal(landing(rows, 0, 0), 0);
+  assert.equal(landing(rows, 0, 29), 0);
+  assert.equal(landing(rows, 0, 31), 1);
+  assert.equal(landing(rows, 0, 160), 2);
+  assert.equal(landing(rows, 2, -29), 2);
+  assert.equal(landing(rows, 2, -31), 1);
+  assert.equal(landing(rows, 2, -160), 0);
 });
 
 test("failures keep the groups they name", () => {
