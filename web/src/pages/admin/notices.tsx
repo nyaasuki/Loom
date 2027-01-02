@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { SiteAddress } from "@/components/site-address";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/checks";
 import { Input, Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
@@ -18,14 +17,6 @@ import { post } from "@/pictures/post.tsx";
 import { Field, fieldLegend, Notice, Page, Part, TextField } from "@/ui/basics";
 import { Loading, LoadError } from "@/ui/table";
 
-/** Well-known mailboxes and their servers. */
-const hosts = [
-  ["QQ 邮箱", "smtp.qq.com"],
-  ["163 邮箱", "smtp.163.com"],
-  ["腾讯企业邮箱", "smtp.exmail.qq.com"],
-  ["阿里企业邮箱", "smtp.qiye.aliyun.com"],
-  ["Gmail", "smtp.gmail.com"],
-] as const;
 const securities = [
   ["tls", "SSL / TLS"],
   ["starttls", "STARTTLS"],
@@ -200,24 +191,6 @@ function MailPart({ saved }: { saved: MailSettings }) {
             save.mutate();
           }}
         >
-          <div>
-            <p className={fieldLegend}>常用邮箱，点一下填好服务器</p>
-            <div className="flex flex-wrap gap-2">
-              {hosts.map(([text, server]) => (
-                <Chip
-                  key={server}
-                  pressed={host === server}
-                  onPress={() => {
-                    setHost(server);
-                    setSecurity("tls");
-                    setPort(PORTS.tls);
-                  }}
-                >
-                  {text}
-                </Chip>
-              ))}
-            </div>
-          </div>
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
             <TextField
               label="SMTP 服务器"
