@@ -1,5 +1,5 @@
 /** One dollar in a hundred dots, and what is added on top of it in blue. */
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import type { Dot } from "@/dots/pool.ts";
 import type { Draw } from "@/dots/stage.tsx";
 
@@ -36,7 +36,8 @@ export const coins =
         return { g: i < base ? 0 : 1, tip: `${i < base ? "官方价" : "加价"}，一个点 ${cents} 美分` };
       },
       tick: (pool, i, now, look) => {
-        if (pool.g[i] === 1) look.r *= 1 + 0.12 * Math.sin(now * 0.004 - pool.toY[i]! * 0.06 - pool.toX[i]! * 0.03);
+        if (pool.g[i] === 1)
+          look.r *= 1 + 0.12 * Math.sin(idle(now) * 0.004 - pool.toY[i]! * 0.06 - pool.toX[i]! * 0.03);
       },
     };
   };

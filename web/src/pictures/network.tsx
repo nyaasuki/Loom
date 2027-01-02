@@ -1,6 +1,6 @@
 /** Loom on the left and its channels on the right, with requests flying to one and, when it fails, on to the next. */
 import type { ReactNode } from "react";
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import type { Outline } from "@/dots/halftone.ts";
 import { palette } from "@/dots/palette.ts";
 import { type Dot, smooth } from "@/dots/pool.ts";
@@ -84,13 +84,13 @@ export const network =
       tick: (pool, i, now, look) => {
         const g = pool.g[i]!;
         if (g === HUB) {
-          look.r *= 1 + 0.07 * Math.sin(now * 0.003 + pool.s[i]!);
+          look.r *= 1 + 0.07 * Math.sin(idle(now) * 0.003 + pool.s[i]!);
           return;
         }
         if (g < ICON) return;
         const post = posts[g - ICON];
         if (!post) return;
-        if (post.state === "down") look.r *= 0.9 + 0.12 * Math.sin(now * 0.005 + pool.s[i]! * 6);
+        if (post.state === "down") look.r *= 0.9 + 0.12 * Math.sin(idle(now) * 0.005 + pool.s[i]! * 6);
         for (const packet of hops.packets)
           packet.legs.forEach((leg, place) => {
             if (leg.id !== post.id) return;

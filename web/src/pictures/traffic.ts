@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import type { Dot } from "@/dots/pool.ts";
 import { strand } from "@/dots/shapes.ts";
@@ -190,7 +190,7 @@ export const traffic =
           if (heat > 0 || g === focus.g) {
             look.r = Math.max(look.r, size) * (1.35 + Math.max(0, heat) * 0.2);
             if (!red) look.c = palette.blue;
-          } else look.r *= 1 + 0.1 * Math.sin(now * 0.002 - pool.s[i]! * 9);
+          } else look.r *= 1 + 0.1 * Math.sin(idle(now) * 0.002 - pool.s[i]! * 9);
           return;
         }
         if (g === HUB) {

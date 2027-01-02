@@ -1,6 +1,6 @@
 /** Tags on the left, groups in the middle, channels on the right, and a strand wherever two belong together. */
 import type { ReactNode } from "react";
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import { clamp, type Dot } from "@/dots/pool.ts";
 import { strand } from "@/dots/shapes.ts";
@@ -92,7 +92,7 @@ export const groupMap =
       },
       tick: (pool, i, now, look) => {
         const g = pool.g[i]!;
-        const wave = 0.5 + 0.5 * Math.sin(pool.s[i]! * 7 - now * 0.003 - g);
+        const wave = 0.5 + 0.5 * Math.sin(pool.s[i]! * 7 - idle(now) * 0.003 - g);
         if (focus.g >= 0) {
           if (g === focus.g) {
             look.c = palette.blue;
