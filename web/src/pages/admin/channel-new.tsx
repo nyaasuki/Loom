@@ -326,7 +326,7 @@ function Sell({ channel }: { channel: Channel }) {
             })),
             { value: NEW, text: "新建分组", note: "单独定价", icon: <Icon icon="+" name="新建" /> },
           ]}
-          onChange={(values) => setInto(values.at(-1) ?? "")}
+          onChange={(values) => setInto(values.at(-1) ?? into)}
         />
       </fieldset>
       {into === NEW ? (
