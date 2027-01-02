@@ -14,7 +14,7 @@ import { Badge, Page } from "@/ui/basics";
 import { Loading, LoadError, Pages } from "@/ui/table";
 import { type Probe, Pulse, probeText, useProbes } from "./model-parts";
 import { CreateModel, ManageModel } from "./model-sheets";
-import { officialName, providerText } from "./providers.ts";
+import { officialName, sourceText } from "./providers.ts";
 
 const shows = [
   ["all", "全部"],
@@ -40,7 +40,7 @@ export function AdminModels() {
       [model.name, model.target, channelOf(model)?.name].join(" ").toLowerCase().includes(needle) &&
       (show === "all" || (show === "unpriced" ? !model.priced : show === "off" ? model.blocked : failed(model))),
   );
-  const on = data?.filter((model) => !model.blocked) ?? [];
+  const on = data?.filter((model) => !model.blocked && channelOf(model)?.enabled !== false) ?? [];
   const unpriced = on.filter((model) => !model.priced).length;
   const names = new Set(on.map((model) => model.name)).size;
   const testing = on.filter((model) => probes.get(model.id)?.busy).length;
@@ -165,6 +165,7 @@ function ModelRow({
   const on = toggle.isPending ? toggle.variables : !model.blocked;
   const { text, bad } = probeText(probe, health);
   const { factor, fee } = model.markup;
+  const refused = useQuery(queries.refuseUnpriced()).data?.enabled ?? false;
   const faded = cn("min-w-0 transition-opacity", !on && "opacity-45");
   const marked = (factor !== 1 && (model.input !== null || model.output !== null)) || fee > 0;
   return (
@@ -200,13 +201,17 @@ function ModelRow({
         ) : (
           <>
             <Badge tone="bad">没有价格</Badge>
-            <span className="text-muted-foreground block text-sm">调用时不扣余额</span>
+            <span className="text-muted-foreground block text-sm">{refused ? "调用会被拒绝" : "调用时不扣余额"}</span>
           </>
         )}
       </div>
       <div className={cn(faded, "max-lg:col-span-2")}>
         <span className="block truncate">{channel?.name ?? "没有归入渠道"}</span>
-        <span className="text-muted-foreground block truncate text-sm">{providerText(model.provider)}</span>
+        <span className="text-muted-foreground block truncate text-sm">
+          {channel?.enabled === false
+            ? "渠道已停用"
+            : sourceText(model.provider, channel ? channel.address : model.api_base)}
+        </span>
       </div>
       <div className="min-w-0 max-lg:col-span-2">
         <Pulse probe={probe} health={health} name={model.name} />

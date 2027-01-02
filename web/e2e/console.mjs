@@ -360,12 +360,19 @@ async function useGroups(admin, user) {
   const key = await makeKey(user, groupKey);
   const line = user.locator("[data-slot=stage] li");
   assert.equal(await user.getByText(closed).count(), 0, "a closed group is not offered");
+  // Neither group is automatic, and each of their tags still has a place of its own that says so.
+  for (const text of [tag, other]) {
+    await part(user, text).click();
+    await user.getByText(`${text} 请求没有可用分组。`).waitFor();
+  }
+  await part(user, "其他模型").click();
   for (const group of [cheap, dear]) {
     if (!(await line.filter({ hasText: group }).isVisible()))
       await user.getByRole("button", { name: new RegExp(group) }).click();
     await line.filter({ hasText: group }).waitFor();
   }
   await part(user, "自己排").click();
+  await part(user, "默认顺序").click();
   const stops = await line.locator("b").allInnerTexts();
   for (const extra of stops.filter((text) => text !== cheap && text !== dear)) {
     const node = line.filter({ hasText: extra });
@@ -384,16 +391,16 @@ async function useGroups(admin, user) {
   assert.equal((await chat(key, name)).status, 200, "the second group answers after the first fails");
 
   await user.reload();
-  await line.filter({ hasText: cheap }).filter({ hasText: "主用" }).waitFor();
   // Models with this tag get an order of their own.
-  await part(user, `${tag} 模型`).click();
+  await part(user, tag).click();
+  await line.filter({ hasText: cheap }).filter({ hasText: "主用" }).waitFor();
   await line.filter({ hasText: dear }).press("ArrowLeft");
   await line.filter({ hasText: dear }).filter({ hasText: "主用" }).waitFor();
   await user.waitForTimeout(1_000);
   const ordered = await call(admin, "GET", `/key/info?key=${key}`);
   assert.equal(ordered.info.metadata.loom_groups.tags[tag].length, 2, "the order of a tag is saved");
   await visit(user, "user-keys-groups", "/keys");
-  const ways = item(user, groupKey).locator("[data-way]");
+  const ways = item(user, groupKey).locator("[data-way]:has([data-group])");
   assert.equal(await ways.count(), 3, "a row for the usual order and one for each tag");
 
   await visit(user, "user-models-groups", "/models");

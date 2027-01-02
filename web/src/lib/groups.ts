@@ -1,7 +1,8 @@
 /** Helpers for the order in which a key tries its groups. */
 import type { GroupChoice } from "./data";
 
-type Tagged = { id: string; tags: readonly string[] };
+type Tagged = { id: string; tags: readonly string[]; enabled?: boolean };
+type Automatic = Tagged & { automatic: boolean };
 
 export function move<T>(items: readonly T[], from: number, to: number): T[] {
   const item = items[from];
@@ -23,12 +24,11 @@ export function landing(rows: readonly { top: number; height: number }[], from: 
   return from + past.length;
 }
 
-/** Tags held by two or more of the chosen groups. Only those leave something to order. */
-export function sharedTags(choice: GroupChoice, groups: readonly Tagged[]): string[] {
-  const chosen = groups.filter((group) => choice.groups.includes(group.id));
-  const tags = new Set(chosen.flatMap((group) => group.tags));
-  return [...tags].filter((tag) => chosen.filter((group) => group.tags.includes(tag)).length > 1);
-}
+/** What a key without a choice of its own uses: the automatic groups, in the administrator's order. */
+export const automaticChoice = (groups: readonly Automatic[]): GroupChoice => ({
+  groups: groups.filter((group) => group.automatic && group.enabled !== false).map((group) => group.id),
+  tags: {},
+});
 
 /** The chosen groups with this tag: first as ordered for the tag, then the others in the key's general order. */
 export function tagOrder(choice: GroupChoice, tag: string, groups: readonly Tagged[]): string[] {
@@ -54,21 +54,20 @@ export const words = (text: string): string[] => [
   ),
 ];
 
-/** One order of groups. tag is null for the order that holds when no tag has its own. */
+/** One order of groups. tag is null for models that no tag covers. */
 export type Lane = { tag: string | null; ids: readonly string[] };
 
-/** Every order a key has: the general one first, then one for each tag that two or more of its groups share. */
-export function lanesOf(choice: GroupChoice | null, groups: readonly (Tagged & { automatic: boolean })[]): Lane[] {
-  if (!choice) return [{ tag: null, ids: groups.filter((group) => group.automatic).map((group) => group.id) }];
-  return [
-    { tag: null, ids: choice.groups },
-    ...sharedTags(choice, groups).map((tag) => ({ tag, ids: tagOrder(choice, tag, groups) })),
-  ];
+/**
+ * Every order a key has: one for each tag that a group offers, then the general one. A tag stays when the key uses
+ * none of its groups, so that people see why such requests fail.
+ */
+export function lanesOf(choice: GroupChoice, groups: readonly Tagged[]): Lane[] {
+  const tags = new Set(groups.filter((group) => group.enabled !== false).flatMap((group) => group.tags));
+  return [...[...tags].map((tag) => ({ tag, ids: tagOrder(choice, tag, groups) })), { tag: null, ids: choice.groups }];
 }
 
 /** Puts a new order into one lane. A general order that loses a group loses it under every tag too. */
-export function withLane(choice: GroupChoice | null, { tag, ids }: Lane): GroupChoice {
-  const before = choice ?? { groups: [], tags: {} };
+export function withLane(before: GroupChoice, { tag, ids }: Lane): GroupChoice {
   if (tag !== null) return { ...before, tags: { ...before.tags, [tag]: ids } };
   const gone = before.groups.filter((id) => !ids.includes(id));
   return { ...gone.reduce<GroupChoice>(without, before), groups: ids };
@@ -77,3 +76,14 @@ export function withLane(choice: GroupChoice | null, { tag, ids }: Lane): GroupC
 /** Loom finds a model's tags by these words in its name. */
 export const covers = (keywords: readonly string[], model: string) =>
   keywords.some((word) => model.toLowerCase().includes(word.toLowerCase()));
+
+/** The lane that holds for a model. As when it is routed, a tag with an order of its own comes first. */
+export function tagFor(
+  model: string,
+  choice: GroupChoice,
+  lanes: readonly Lane[],
+  all: readonly { name: string; keywords: readonly string[] }[],
+): string | null {
+  const fitting = all.filter(({ name, keywords }) => covers(keywords, model) && lanes.some(({ tag }) => tag === name));
+  return (fitting.find(({ name }) => name in choice.tags) ?? fitting[0])?.name ?? null;
+}

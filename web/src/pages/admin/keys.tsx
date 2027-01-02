@@ -25,19 +25,13 @@ export function AdminKeys() {
   const [editing, setEditing] = useState<Key | null>(null);
   const needle = useDeferredValue(search.trim());
   const openLine = useGo("all");
-  const { groups } = useGroups(true);
+  const { groups, tags } = useGroups(true);
   const { data, error } = useQuery({
     ...queries.keys({ page, userId: user, search: needle }),
     placeholderData: keepPreviousData,
   });
   const loose = useQuery(queries.overview()).data?.gaps.ownerless_keys ?? 0;
-  useLive("all", 1, (item) => {
-    if (item.key)
-      lightWay(
-        item.key,
-        item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
-      );
-  });
+  useLive("all", 1, (item) => lightWay(item, data?.keys, groups, tags));
   return (
     <Page
       title="密钥。"

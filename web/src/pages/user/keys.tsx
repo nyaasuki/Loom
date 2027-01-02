@@ -33,17 +33,14 @@ export function UserKeys() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Key | null>(null);
   const openLine = useGo("mine");
-  const { groups } = useGroups(false);
+  const { groups, tags } = useGroups(false);
   const { data, error } = useQuery({
     ...queries.keys({ page, userId: session?.userId }),
     placeholderData: keepPreviousData,
   });
   useLive("mine", 1, (item) => {
     if (!item.key) return;
-    lightWay(
-      item.key,
-      item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
-    );
+    lightWay(item, data?.keys, groups, tags);
     void client.invalidateQueries({ queryKey: ["keys"] });
   });
   const total = data?.total_count ?? 0;
