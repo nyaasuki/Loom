@@ -851,7 +851,7 @@ async function runOut(admin, user, key) {
   assert.equal(exported.split("\r\n").length, 4, "the header and three credits are exported");
 
   for (const [name, path] of [
-    ["admin-prices", "/admin/prices"],
+    ["admin-prices", "/admin/models/prices"],
     ["admin-logs", "/admin/logs"],
     ["admin-ranking", "/admin/ranking"],
     ["admin-ledger", "/admin/ledger"],

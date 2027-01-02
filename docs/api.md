@@ -57,13 +57,44 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 | `PUT /admin/users/low-balance` | `{user_id, low_balance_threshold}`，空值表示跟随全站 |
 | `POST /admin/session/uncap` | 解除管理员当前登录会话的 1 美元上限。管理员对话前调用一次 |
 
-## 加价
+## 标签与加价
+
+标签是模型的类型，例如 Claude、DeepSeek。标签按顺序匹配，模型名称包含其中一个关键词就算符合，用第一个符合的，所以一个模型最多有一个标签。两个字母以内的关键词只匹配一个词的开头。没有符合的归入“其他模型”，在接口里标签名为空字符串。
 
 | 接口 | 说明 |
 | --- | --- |
-| `PUT /admin/markup` | `{供应商: {percentage, fixed_amount}}`，整份替换。`percentage` 是比例，0 为官方价，0.2 上涨 20%，-0.2 下调 20%，范围 -1 到 10。`fixed_amount` 是每次请求加收的美元，不能小于 0。`global` 是默认值，只对没有单独设置的供应商生效 |
+| `GET /admin/tags` | `items` 按匹配顺序，每项 `{name, icon, keywords, markup, models}`，`models` 是用户能调用的、归入这个标签的模型名。`other` 是其他模型的加价。`changes` 见下文 |
+| `PUT /admin/tags` | `{items: [{name, icon, keywords, markup, was}], other}`，整份替换，顺序就是匹配顺序。改名时 `was` 填原名，密钥里为它排过的顺序会跟着改 |
+| `POST /admin/tags/convert` | 把旧版按供应商的加价改成按标签的加价 |
 
-读取仍用 LiteLLM 的 `GET /config/cost_margin_config`。不要用它的 `PATCH` 保存，那个接口不接受下调。
+`markup` 是 `{percentage, fixed_amount}`，为空时跟随 `other`。`percentage` 是比例，0 为基准价，0.2 上涨 20%，-0.2 下调 20%，范围 -1 到 10。`fixed_amount` 是每次请求加收的美元，不能小于 0，查不到价格时不加收。
+
+用户付的价格是 `基准价 × (1 + 标签加价) × 分组倍率`，每次加收也乘以分组倍率。
+
+旧版的加价按供应商保存在 LiteLLM 的 `cost_margin_config` 里，改完之前继续生效。换成标签后价格都不变时自动改。有模型的价格会变时不自动改，`changes` 列出这些模型，每项 `{model, before, after}`，由管理员决定。同一标签有几种加价时取最高的。
+
+## 分组
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /me/groups` | 当前用户能用的分组。`items` 每项 `{id, name, icon, note, ratio, tags, automatic, sources}`，按推荐顺序。`tags` 每项 `{name, icon}`，只有这些分组里有模型的标签 |
+| `GET /admin/groups` | 全部分组，另有 `channels`、`together`、`enabled`、`selectable`、`members` |
+| `POST /admin/groups`、`PUT /admin/groups/{id}` | `{name, icon, note, ratio, channels, together, enabled, selectable, automatic, members}` |
+| `PUT /admin/groups/order` | `{groups}`，推荐顺序 |
+
+- `tags` 由分组里的模型得出，不能填写。
+- `channels` 按调用的先后排列，`together` 里的渠道与前一个按权重分摊请求。
+- `automatic` 为真时分组加入推荐顺序，新分组默认加入，排在最后。
+- `selectable` 为假时，只有 `members` 里的用户能用。`members` 不填则不改动。
+- `sources` 说明每个标签现在由什么回答：`{标签: [编号]}`。两个分组的编号相同，说明它们依赖同一个来源，不能互为备用；编号为空，说明现在无法回答。编号只在这一次返回里有意义，不代表具体渠道。
+
+密钥的 `loom_groups` 是 `{groups, tags}`。`tags` 是为某个标签排的顺序，`{标签: [分组]}`。没有排过的标签，用 `groups` 里有这种模型的分组；`groups` 里没有这种模型的分组、或者 `groups` 为 null 时，用推荐顺序。`groups` 是空数组时什么都不能调用。一次请求里每个渠道只试一次。用户的分组都没有这个模型时返回 403。
+
+## 模型价格
+
+| 接口 | 说明 |
+| --- | --- |
+| `PUT /admin/models/price` | `{name, price}`，`price` 是 `{input, output}`，单位是每个 token 的美元，对所有渠道里的同名模型生效。为空时改回官方价 |
 
 ## 模型测试
 
@@ -104,7 +135,7 @@ LiteLLM 按供应商查价。中转站的供应商是 OpenAI，所以它查不�
 
 - 适用的供应商是 OpenAI、OpenRouter 和 LiteLLM。名称必须与原厂的完全相同，不猜测，也不用其他平台的价格。不分大小写，可以带厂商前缀，例如 `google/gemini-2.5-pro`。Claude 的版本号可以写成 `4.5`，也可以带 `-thinking`。
 - 已有价格、单独定价（包括定为 0）和自己填了 `base_model` 的模型不受影响。
-- 加价按渠道的供应商算，不按原厂算。
+- 加价按模型的标签算，与供应商无关。
 - 修改上游模型名时，把 `base_model` 设成新的名称再调用上面的接口，就会重新匹配。LiteLLM 不能把这个字段清空。
 
 模型的 `priced_as` 是套用的那一行，没有套用时为空。`tiered` 为真表示价格随请求长度分档，`input` 和 `output` 是最高档，实际扣费按所在的档算。
