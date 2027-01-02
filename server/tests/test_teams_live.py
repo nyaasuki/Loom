@@ -133,7 +133,7 @@ def test_members_manage_their_own_keys_and_managers_everyones(
             "/key/generate",
             json={"team_id": team, "metadata": {"loom_member": member_id, "loom_groups": {"groups": [closed]}}},
         ).json()["key"]
-        assert shop.answer(sneaky) == 429, "a closed group stays closed for a team's key"
+        assert shop.answer(sneaky) == 403, "a closed group stays closed for a team's key"
 
         assert member.post(f"{path}/members", json={"email": "a@example.com"}).status_code == 403
         assert manager.post(f"{path}/members", json={"email": "nobody@example.com"}).status_code == 404

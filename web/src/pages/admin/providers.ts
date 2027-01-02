@@ -31,20 +31,23 @@ export const RELAY = "relay";
 export const OTHER = "other";
 
 export const providerOptions = [
-  ...known.slice(0, 1).map(([value, text]) => ({ value: value as string, text: text as string })),
-  { value: RELAY, text: "兼容 OpenAI 的中转服务" },
-  ...known.slice(1).map(([value, text]) => ({ value: value as string, text: text as string })),
+  { value: RELAY, text: "中转服务（兼容 OpenAI）" },
+  ...known.map(([value, text]) => ({ value: value as string, text: text as string })),
   { value: OTHER, text: "其他供应商" },
 ];
 
 export const providerText = (code: string | null): string =>
   known.find(([other]) => other === code)?.[1] ?? code ?? "未知供应商";
 
-export const RELAY_TEXT = "OpenAI 兼容接口";
-
-/** A channel that speaks OpenAI's language at another address is not OpenAI. */
-export const sourceText = (provider: string | null, address: string | null): string =>
-  provider === "openai" && address && !address.includes("//api.openai.com") ? RELAY_TEXT : providerText(provider);
+/** How a channel is connected. A relay is told by its address, because to LiteLLM every relay is OpenAI. */
+export const linkText = ({ provider, address }: { provider: string; address: string | null }): string => {
+  const host = address ? URL.parse(address)?.host ?? address : null;
+  return host
+    ? provider === "openai"
+      ? host
+      : `${providerText(provider)}，${host}`
+    : `${providerText(provider)} 官方接口`;
+};
 
 /** A row of the price table without the maker in front, which the name tells anyway. */
 export const officialName = (row: string) => row.slice(row.indexOf("/") + 1);

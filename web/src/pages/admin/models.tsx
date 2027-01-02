@@ -1,20 +1,21 @@
-/** Every model Loom can call: what it costs, where it comes from, and whether it answers. */
+/** Every model users can call: its price, the channels it comes from, and whether they answer. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useDeferredValue, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn.ts";
-import { actions, type Channel, type Health, type Model, PAGE_SIZE, queries } from "@/lib/data";
-import { count, money, perMillion } from "@/lib/format";
+import { actions, type Channel, type Group, type Model, queries } from "@/lib/data";
+import { count, perMillion } from "@/lib/format";
 import { Badge, Page } from "@/ui/basics";
-import { Loading, LoadError, Pages } from "@/ui/table";
-import { type Probe, Pulse, probeText, useProbes } from "./model-parts";
-import { CreateModel, ManageModel } from "./model-sheets";
-import { officialName, sourceText } from "./providers.ts";
+import { Loading, LoadError } from "@/ui/table";
+import { TagMark } from "../group-parts";
+import { probeText, useProbes } from "./model-parts";
+import { ModelSheet } from "./model-sheets";
 
 const shows = [
   ["all", "全部"],
@@ -23,28 +24,70 @@ const shows = [
   ["off", "已停用"],
 ] as const;
 
+/** One name that users call, with everything that can answer it. */
+export type Named = {
+  name: string;
+  tag: string | null;
+  sources: readonly Model[];
+  /** The sources that answer: switched on, in a channel that is switched on too. */
+  working: readonly Model[];
+};
+
+function byName(models: readonly Model[], channels: readonly Channel[]): Named[] {
+  const off = new Set(channels.filter((channel) => !channel.enabled).map((channel) => channel.id));
+  const found = new Map<string, Model[]>();
+  for (const model of models) found.set(model.name, [...(found.get(model.name) ?? []), model]);
+  return [...found].map(([name, sources]) => ({
+    name,
+    tag: sources[0]?.tag ?? null,
+    sources,
+    working: sources.filter((model) => !model.blocked && !(model.channel && off.has(model.channel))),
+  }));
+}
+
+/** What a million output tokens cost in each group that has the model. */
+export const groupPrices = ({ working }: Named, groups: readonly Group[]) =>
+  groups.flatMap((group) => {
+    const from = working.filter((model) => model.channel !== null && group.channels.includes(model.channel));
+    const { markup, input, output } = from.find((model) => model.priced) ?? from[0] ?? {};
+    if (!markup) return [];
+    const final = (price: number | null | undefined) =>
+      price === null || price === undefined ? null : price * markup.factor * group.ratio;
+    return [{ group, input: final(input), output: final(output) }];
+  });
+
 export function AdminModels() {
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [show, setShow] = useState<(typeof shows)[number][0]>("all");
-  const [page, setPage] = useState(1);
-  const [open, setOpen] = useState<{ id: string | null } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const { data, error } = useQuery(queries.models());
   const channels = useQuery(queries.channels()).data ?? [];
+  const tags = useQuery(queries.tags()).data?.items ?? [];
+  const groups = useQuery(queries.groups()).data?.items ?? [];
   const { probes, test, healthOf, everyHours } = useProbes();
   const needle = useDeferredValue(search.trim().toLowerCase());
-  const channelOf = (model: Model) => channels.find((channel) => channel.id === model.channel);
-  const failed = (model: Model) => probeText(probes.get(model.id), healthOf(model.id)).bad;
-  const rows = data?.filter(
-    (model) =>
-      [model.name, model.target, channelOf(model)?.name].join(" ").toLowerCase().includes(needle) &&
-      (show === "all" || (show === "unpriced" ? !model.priced : show === "off" ? model.blocked : failed(model))),
+  const failed = (model: Model) => !model.blocked && probeText(probes.get(model.id), healthOf(model.id)).bad;
+  const channelName = (model: Model) => channels.find((channel) => channel.id === model.channel)?.name ?? "未归入渠道";
+  const all = byName(data ?? [], channels);
+  const rows = all.filter(
+    ({ name, sources, working }) =>
+      [name, ...sources.flatMap((model) => [model.target, channelName(model)])]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle) &&
+      (show === "all" ||
+        (show === "unpriced"
+          ? sources.some((model) => !model.priced)
+          : show === "off"
+            ? working.length === 0
+            : sources.some(failed))),
   );
-  const on = data?.filter((model) => !model.blocked && channelOf(model)?.enabled !== false) ?? [];
-  const unpriced = on.filter((model) => !model.priced).length;
-  const names = new Set(on.map((model) => model.name)).size;
+  const on = data?.filter((model) => !model.blocked) ?? [];
+  const used = all.filter(({ working }) => working.length > 0);
+  const unpriced = used.filter(({ working }) => working.some((model) => !model.priced)).length;
   const testing = on.filter((model) => probes.get(model.id)?.busy).length;
-  const chosen = open?.id ? data?.find((model) => model.id === open.id) : undefined;
+  const chosen = all.find(({ name }) => name === open);
   const testAll = async () => {
     const result = await test(on.map((model) => model.id));
     toast(
@@ -55,15 +98,15 @@ export function AdminModels() {
   };
   return (
     <Page
-      title={!data ? "模型。" : data.length === 0 ? "还没有模型。" : `${count(names)} 个模型在用。`}
+      title={!data ? "模型。" : data.length === 0 ? "还没有模型。" : `${count(used.length)} 个模型在用。`}
       lead={
         !data
           ? "正在读取。"
           : data.length === 0
-            ? "可在渠道中批量添加。"
-            : `${names < on.length ? `共 ${count(on.length)} 个接口。` : ""}${
-                unpriced ? `${count(unpriced)} 个没有价格。` : "均已定价。"
-              }`
+            ? "在渠道中添加。"
+            : unpriced
+              ? `${count(unpriced)} 个没有价格。`
+              : "均已定价。"
       }
       actions={
         <>
@@ -72,7 +115,9 @@ export function AdminModels() {
               {testing > 0 ? `还在测 ${count(testing)} 个` : "全部测试"}
             </Button>
           ) : null}
-          <Button onClick={() => setOpen({ id: null })}>添加模型</Button>
+          <Link to="/admin/models/prices" className={buttonVariants({ variant: "secondary" })}>
+            官方价格
+          </Link>
         </>
       }
     >
@@ -81,55 +126,50 @@ export function AdminModels() {
         <Input
           type="search"
           aria-label="搜索模型"
-          placeholder="搜索名称、供应商模型或渠道"
+          placeholder="搜索模型或渠道"
           boxClassName="w-80 max-md:w-full"
           value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setPage(1);
-          }}
+          onChange={(event) => setSearch(event.target.value)}
         />
-        <Segmented
-          label="筛选"
-          value={show}
-          options={shows}
-          onChange={(next) => {
-            setShow(next);
-            setPage(1);
-          }}
-        />
+        <Segmented label="筛选" value={show} options={shows} onChange={setShow} />
       </div>
       {!data && !error ? <Loading /> : null}
-      {rows ? (
-        <div>
-          <ul>
-            {rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((model, index) => (
-              <ModelRow
-                key={model.id}
-                model={model}
-                index={index}
-                channel={channelOf(model)}
-                probe={probes.get(model.id)}
-                health={healthOf(model.id)}
-                onTest={() => void test([model.id])}
-                onOpen={() => setOpen({ id: model.id })}
-              />
-            ))}
-          </ul>
-          {rows.length === 0 && data && data.length > 0 ? (
-            <p className="text-muted-foreground border-t py-10">没有符合条件的模型。</p>
-          ) : null}
-          <Pages page={page} total={rows.length} onPage={setPage} />
-        </div>
+      {[...tags, null].map((tag) => {
+        const of = rows.filter((row) => row.tag === (tag?.name ?? null));
+        if (of.length === 0) return null;
+        return (
+          <section key={tag?.name ?? ""} aria-label={tag?.name ?? "其他模型"}>
+            <h2 className="flex min-h-12 items-center gap-2.5 text-xl font-semibold">
+              {tag ? <TagMark name={tag.name} icon={tag.icon} /> : null}
+              {tag?.name ?? "其他模型"}
+            </h2>
+            <ul>
+              {of.map((row, index) => (
+                <ModelRow
+                  key={row.name}
+                  row={row}
+                  index={index}
+                  groups={groups}
+                  channels={[...new Set(row.sources.map(channelName))]}
+                  failed={row.sources.filter(failed).length}
+                  onOpen={() => setOpen(row.name)}
+                />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {rows.length === 0 && all.length > 0 ? (
+        <p className="text-muted-foreground border-t py-10">没有符合条件的模型。</p>
       ) : null}
       <Habits everyHours={everyHours} />
-      {open && open.id === null ? <CreateModel onClose={() => setOpen(null)} /> : null}
       {chosen ? (
-        <ManageModel
-          key={chosen.id}
-          model={chosen}
+        <ModelSheet
+          key={chosen.name}
+          row={chosen}
+          names={all.map(({ name }) => name)}
           channels={channels}
-          health={healthOf(chosen.id)}
+          groups={groups}
           onClose={() => setOpen(null)}
         />
       ) : null}
@@ -138,106 +178,94 @@ export function AdminModels() {
 }
 
 function ModelRow({
-  model,
+  row,
   index,
-  channel,
-  probe,
-  health,
-  onTest,
+  groups,
+  channels,
+  failed,
   onOpen,
 }: {
-  model: Model;
+  row: Named;
   index: number;
-  channel: Channel | undefined;
-  probe: Probe | undefined;
-  health: Health | undefined;
-  onTest: () => void;
+  groups: readonly Group[];
+  channels: readonly string[];
+  failed: number;
   onOpen: () => void;
 }) {
   const client = useQueryClient();
   const toast = useToast();
+  const { name, sources } = row;
+  const editable = sources.filter((model) => model.editable);
   const toggle = useMutation({
-    mutationFn: (on: boolean) => actions.updateModel(model.id, { blocked: !on }),
-    onSuccess: (_, on) => toast(on ? `${model.name} 已启用` : `${model.name} 已停用`),
+    mutationFn: (on: boolean) => Promise.all(editable.map((model) => actions.updateModel(model.id, { blocked: !on }))),
+    onSuccess: (_, on) => toast(on ? `${name} 已启用` : `${name} 已停用`),
     onError: (error) => toast(`操作失败：${error.message}`),
     onSettled: () => client.invalidateQueries(),
   });
-  const on = toggle.isPending ? toggle.variables : !model.blocked;
-  const { text, bad } = probeText(probe, health);
-  const { factor, fee } = model.markup;
-  const refused = useQuery(queries.refuseUnpriced()).data?.enabled ?? false;
-  const faded = cn("min-w-0 transition-opacity", !on && "opacity-45");
-  const marked = (factor !== 1 && (model.input !== null || model.output !== null)) || fee > 0;
+  const on = toggle.isPending ? toggle.variables : sources.some((model) => !model.blocked);
+  const base = sources.find((model) => model.priced);
+  const finals = groupPrices(row, groups).flatMap(({ output }) => (output === null ? [] : [output]));
+  const [low, high] = [Math.min(...finals), Math.max(...finals)];
+  // Switched on, but every channel it comes from is not.
+  const closed = on && !toggle.isPending && row.working.length === 0;
+  const faded = cn("min-w-0 transition-opacity", (!on || closed) && "opacity-45");
+  const note = "text-muted-foreground block truncate text-sm";
   return (
     <li
-      aria-label={channel ? `${model.name}，${channel.name}` : model.name}
+      aria-label={name}
       style={{ "--i": Math.min(index, 12) }}
-      className="rise grid min-h-[88px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2.5 border-t py-3.5 leading-snug lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_auto_auto]"
+      className="rise grid min-h-[80px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2.5 border-t py-3.5 leading-snug lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,0.9fr)_minmax(0,1fr)_auto_auto]"
     >
-      <div className={faded}>
-        <b className="block truncate font-semibold">{model.name}</b>
-        <span className="text-muted-foreground block truncate text-sm">{model.target}</span>
-      </div>
+      <b className={cn(faded, "truncate font-semibold")}>{name}</b>
       <div className={cn(faded, "max-lg:col-span-2 max-lg:row-start-2")}>
-        {model.priced ? (
+        {base ? (
           <>
             <span className="block truncate">
-              输入 {perMillion(model.input)}，输出 {perMillion(model.output)}
+              输入 {perMillion(base.input)}，输出 {perMillion(base.output)}
             </span>
-            <span className="text-muted-foreground block truncate text-sm">
-              {model.own_price
-                ? "单独定价"
-                : model.priced_as
-                  ? `按 ${officialName(model.priced_as)} 的官方价`
-                  : "跟随同步"}
-              {model.tiered && !model.own_price ? "，分档价取最高档" : ""}
-              {marked
-                ? `，${factor < 1 ? "降价" : "加价"}后 ${model.input === null ? "" : perMillion(model.input * factor)}${
-                    model.output === null ? "" : ` 和 ${perMillion(model.output * factor)}`
-                  }${fee > 0 ? `，每次加 ${money(fee)}` : ""}`
-                : ""}
-            </span>
+            <span className={note}>{base.own_price ? "单独定价" : "官方价"}</span>
           </>
         ) : (
           <>
             <Badge tone="bad">没有价格</Badge>
-            <span className="text-muted-foreground block text-sm">{refused ? "调用会被拒绝" : "调用时不扣余额"}</span>
+            <span className={note}>调用时不扣余额</span>
           </>
         )}
       </div>
       <div className={cn(faded, "max-lg:col-span-2")}>
-        <span className="block truncate">{channel?.name ?? "没有归入渠道"}</span>
-        <span className="text-muted-foreground block truncate text-sm">
-          {channel?.enabled === false
-            ? "渠道已停用"
-            : sourceText(model.provider, channel ? channel.address : model.api_base)}
+        {finals.length === 0 ? (
+          <span className={note}>
+            {row.working.length === 0 || groupPrices(row, groups).length > 0 ? "" : "不在任何分组"}
+          </span>
+        ) : (
+          <>
+            <span className="block truncate">
+              {low === high ? perMillion(low) : `${perMillion(low)} 到 ${perMillion(high)}`}
+            </span>
+            <span className={note}>用户付，输出</span>
+          </>
+        )}
+      </div>
+      <div className={cn(faded, "max-lg:col-span-2")}>
+        <span className="block truncate">{channels.join("、")}</span>
+        <span className={cn(note, failed > 0 && "text-destructive")}>
+          {failed > 0 ? `${count(failed)} 个渠道连接失败` : `${count(channels.length)} 个渠道`}
         </span>
       </div>
-      <div className="min-w-0 max-lg:col-span-2">
-        <Pulse probe={probe} health={health} name={model.name} />
-        <span
-          role="status"
-          title={probe?.error ?? undefined}
-          className={cn("text-muted-foreground block truncate text-sm", bad && "text-destructive")}
-        >
-          {text}
-        </span>
-      </div>
-      <Switch
-        className="max-lg:col-start-2 max-lg:row-start-1"
-        checked={on}
-        disabled={toggle.isPending || !model.editable}
-        aria-label={`启用 ${model.name}`}
-        onCheckedChange={(next) => toggle.mutate(next)}
-      />
-      <div className="flex gap-2 max-lg:col-span-2">
-        <Button size="sm" variant="secondary" disabled={probe?.busy} aria-label={`测试 ${model.name}`} onClick={onTest}>
-          测试
-        </Button>
-        <Button size="sm" variant="secondary" aria-label={`设置 ${model.name}`} onClick={onOpen}>
-          {model.editable ? "设置" : "查看"}
-        </Button>
-      </div>
+      {closed ? (
+        <Badge tone="warn">渠道已停用</Badge>
+      ) : (
+        <Switch
+          className="max-lg:col-start-2 max-lg:row-start-1"
+          checked={on}
+          disabled={toggle.isPending || editable.length === 0}
+          aria-label={`启用 ${name}`}
+          onCheckedChange={(next) => toggle.mutate(next)}
+        />
+      )}
+      <Button size="sm" variant="secondary" className="justify-self-start" aria-label={`设置 ${name}`} onClick={onOpen}>
+        设置
+      </Button>
     </li>
   );
 }

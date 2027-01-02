@@ -33,7 +33,7 @@ import { endless, figure } from "@/pictures/figure.ts";
 import { Badge, Field, Notice, Page, Panel, TextField } from "@/ui/basics";
 import { FormDialog } from "@/ui/dialog";
 import { Loading, LoadError } from "@/ui/table";
-import { useGroups } from "./group-parts";
+import { useGroups, useTagOf } from "./group-parts";
 import { CreateKey, EditKey, KeyRow, lightWay } from "./key-parts";
 import { ChangesView } from "./ledger-view";
 import { useGo } from "./line";
@@ -144,11 +144,17 @@ function Keys({ team, scope }: { team: TeamDetail; scope: Scope }) {
   const [editing, setEditing] = useState<Key | null>(null);
   const openLine = useGo(scope);
   const { groups, tags } = useGroups(false);
+  const tagOf = useTagOf(false);
   const { data: keys, error } = useQuery(queries.teamKeys(team.id));
   // The picture is drawn again only when what it shows has changed.
   const telling = useMemo(() => tell(team), [team.available, team.full, team.member_count, team.key_count]);
   const items = useLive(scope, 6, (item) => {
-    lightWay(item, keys, groups, tags);
+    if (item.key)
+      lightWay(
+        item.key,
+        tagOf(item.model),
+        item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
+      );
     void client.invalidateQueries({ queryKey: ["teams"] });
   });
   return (
@@ -174,6 +180,7 @@ function Keys({ team, scope }: { team: TeamDetail; scope: Scope }) {
                   : `${item.user?.user_alias ?? item.user?.user_email?.split("@")[0] ?? userLabel(item.user_id) ?? "已离开的成员"} 建的`
               }
               groups={groups}
+              tags={tags}
               scope={scope}
               onEdit={() => setEditing(item)}
             />

@@ -51,7 +51,7 @@ async def check_all(app: FastAPI) -> None:
             await upstream.check_model(app, model_id)
 
     channels: Final = (await routing.plan()).channels
-    off: Final = {channel for channel, settings in channels.items() if not settings.enabled}
+    off: Final = {channel for channel, enabled in channels.items() if not enabled}
     in_use: Final = (
         str(model["model_info"]["id"])
         for model in await upstream.deployments(app)

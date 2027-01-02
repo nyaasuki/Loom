@@ -128,6 +128,7 @@ def test_an_empty_channel_takes_everything_and_then_keeps_up(
     proxy.admin.post("/model/delete", json={"id": channel.model("gpt-4o-mini")["id"]}).raise_for_status()
     provider.models = ["gpt-4o-mini", "gpt-4.1", "own-model"]
     channel.becomes({"gpt-4o": "gone", "own-model": "unpriced", "gpt-4.1": "on"})
+    time.sleep(0.5)  # The check notes what it changed after the last change.
     follow = channel.read()["follow"]
     assert (follow["automatic"], follow["error"]) == (True, "")
     assert follow["changes"] == {"added": ["gpt-4.1"], "unpriced": [], "paused": ["gpt-4o"], "resumed": []}

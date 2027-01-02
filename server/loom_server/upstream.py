@@ -294,6 +294,9 @@ TRAIL: Final = "loom_trail"
 MEMBER: Final = "loom_member"
 
 
+_NO_GROUP: Final = "None of your groups offers this model"
+
+
 def _asked(request: Row) -> Asked:
     # LiteLLM keeps the caller in one of two places, and the other can hold what the caller wrote themselves.
     # Every user and choice named in either must agree, so a made-up one can only narrow access.
@@ -355,9 +358,12 @@ def route_by_group(
                 Candidate(str(d["model_info"]["id"]), d["litellm_params"].get("litellm_credential_name"))
                 for d in healthy_deployments
             )
-            chosen: Final = await pick(
-                _asked(request_kwargs or {}), _offered_name(healthy_deployments, model), candidates
-            )
+            asked: Final = _asked(request_kwargs or {})
+            name: Final = _offered_name(healthy_deployments, model)
+            chosen: Final = await pick(asked, name, candidates)
+            # LiteLLM would say that the limit is reached, and to try again. A group that is only paused still permits.
+            if not chosen and not [c for c in set(_channels_offering(name)) if await permits(asked, name, c)]:
+                raise HTTPException(403, _NO_GROUP)
             return [d for d, candidate in zip(healthy_deployments, candidates, strict=True) if candidate.id in chosen]
 
         async def async_pre_call_deployment_hook(self, kwargs, call_type):  # type: ignore[override]
@@ -367,7 +373,7 @@ def route_by_group(
             if log is not None and served is not None:
                 _progress.setdefault(log, _Progress()).deployment = served.deployment
             if served is not None and not await permits(_asked(kwargs), served.model, served.channel):
-                raise HTTPException(403, "None of your groups offers this model")
+                raise HTTPException(403, _NO_GROUP)
 
         async def async_post_call_failure_deployment_hook(self, request_data, exception, call_type):  # type: ignore[override]
             log: Final = request_data.get("litellm_logging_obj")
@@ -440,6 +446,18 @@ def _channels_offering(model: str) -> tuple[str | None, ...]:
     return tuple(deployment["litellm_params"].get("litellm_credential_name") for deployment in deployments)
 
 
+def models_by_channel() -> Mapping[str | None, Mapping[str, bool]]:
+    """The names users call, by channel, and whether each is switched on. Models outside any channel are under None."""
+    from litellm.proxy.proxy_server import llm_router
+
+    found: Final[dict[str | None, dict[str, bool]]] = {}
+    for deployment in (llm_router.model_list if llm_router else None) or ():
+        names = found.setdefault(deployment["litellm_params"].get("litellm_credential_name"), {})
+        name = str(deployment["model_name"])
+        names[name] = names.get(name, False) or (deployment.get("model_info") or {}).get("blocked") is not True
+    return found
+
+
 def _served(deployment_id: str | None) -> Served | None:
     from litellm.proxy.proxy_server import llm_router
 
@@ -452,9 +470,12 @@ def _served(deployment_id: str | None) -> Served | None:
 def charge_by_group(
     charge: Callable[[Asked, str, str | None], Charge | None],
     trail: Callable[[Asked, Sequence[Attempt], str, Sequence[str | None], Served | None], tuple[Step, ...]],
-    highest_ratio: Callable[[Asked], float],
+    added_to: Callable[[str], tuple[float, float]],
+    highest: Callable[[Asked, str, Sequence[str | None]], float],
 ) -> None:
-    """Multiplies each request's cost by the ratio of the group that answered.
+    """Adds the markup of the model's tag to each request's cost, and multiplies it by the ratio of the group.
+
+    added_to tells what multiplies the cost of a model, and what each request costs on top.
 
     LiteLLM has no hook for this. Every cost it bills, logs or puts in a header comes from this one method, which runs
     once for each attempt with the deployment that attempt used.
@@ -464,34 +485,43 @@ def charge_by_group(
 
     computed: Final = Logging.response_cost_calculator
     margin_to_hold: Final = budget_reservation.key_customer_cost_margin
+    read_model: Final = budget_reservation.get_model_from_request
+    asked_model: Final[ContextVar[tuple[str, ...]]] = ContextVar("loom_asked_model", default=())
 
     def response_cost_calculator(self, result, *args, **kwargs):
         if self.call_type in _PRICED_ELSEWHERE:
             kwargs["ignore_stamped_cost"] = True
         # A cost stamped on the result came out of this method earlier, so its ratio is already in it.
         stamped: Final = (getattr(result, "_hidden_params", None) or {}).get("response_cost") is not None
+        known: Final = self.cost_breakdown
+        self.cost_breakdown = None
         cost: Final = computed(self, result, *args, **kwargs)
-        if stamped and not kwargs.get("ignore_stamped_cost"):
+        # LiteLLM leaves this empty when it did not look for a price, as for an answer from its cache.
+        priced: Final = self.cost_breakdown is not None
+        self.cost_breakdown = self.cost_breakdown or known
+        if cost is None or (stamped and not kwargs.get("ignore_stamped_cost")):
             return cost
         params: Final = self.litellm_params or {}
         progress: Final = _progress.get(self) or _Progress()
         # Google's own format and decisions leave the deployment out here. Their metadata names it, but next to what
         # the caller wrote, and a caller must not choose what they pay.
         served: Final = _served((params.get("model_info") or {}).get("id") or progress.deployment)
-        if served is None or cost is None:
-            return cost
-        asked: Final = _asked(params)
-        steps: Final = trail(asked, progress.attempts, served.model, _channels_offering(served.model), served)
-        charged: Final = charge(asked, served.model, served.channel)
-        _note(
-            _places(params),
-            {**_way(asked, steps), **({CHARGED: asdict(charged)} if charged else {})},
-        )
-        if charged is None:
-            return cost
-        total: Final = cost * charged.ratio
+        factor, fee = added_to(served.model if served else str(self.model))
+        marked: Final = cost * factor + (fee if priced else 0)
+        charged: Charge | None = None
+        if served is not None:
+            asked: Final = _asked(params)
+            steps: Final = trail(asked, progress.attempts, served.model, _channels_offering(served.model), served)
+            charged = charge(asked, served.model, served.channel)
+            _note(_places(params), {**_way(asked, steps), **({CHARGED: asdict(charged)} if charged else {})})
+        total: Final = marked * charged.ratio if charged else marked
         self.cost_breakdown = {**(self.cost_breakdown or {}), "total_cost": total}
         return total
+
+    def get_model_from_request(*args, **kwargs):
+        model: Final = read_model(*args, **kwargs)
+        asked_model.set((model,) if isinstance(model, str) else tuple(model or ()))
+        return model
 
     def key_customer_cost_margin(valid_token, hierarchy):
         """The balance to hold back while a request runs is LiteLLM's estimate plus this share of it."""
@@ -500,10 +530,15 @@ def charge_by_group(
             "user_api_key_metadata": valid_token.metadata or {},
         }
         margin: Final = margin_to_hold(valid_token, hierarchy) or 0.0
-        return (1 + margin) * highest_ratio(_asked({"metadata": metadata})) - 1
+        asked: Final = _asked({"metadata": metadata})
+        highest_of_all: Final = max(
+            (highest(asked, model, _channels_offering(model)) for model in asked_model.get()), default=1.0
+        )
+        return (1 + margin) * highest_of_all - 1
 
     Logging.response_cost_calculator = response_cost_calculator
     Logging._response_cost_calculator = response_cost_calculator
+    budget_reservation.get_model_from_request = get_model_from_request
     budget_reservation.key_customer_cost_margin = key_customer_cost_margin
 
 
@@ -552,17 +587,18 @@ async def schedule_price_reload(hours: int) -> None:
     await write_reload_interval(proxy_server.prisma_client, MODEL_COST_MAP_RELOAD_PARAM_NAME, hours)
 
 
-def takes_margin(provider: str) -> bool:
-    from litellm.types.utils import LlmProvidersSet
+async def provider_margins() -> Mapping[str, float | Mapping[str, float]]:
+    """What earlier versions of Loom added by provider. LiteLLM still does, until it is taken out."""
+    from litellm.proxy import proxy_server
+    from litellm.proxy.spend_tracking.customer_cost_margin import CUSTOMER_MARGIN_KEY
 
-    return provider == "global" or provider in LlmProvidersSet
+    config: Final = await proxy_server.proxy_config.get_config()
+    saved: Final = (config.get("litellm_settings") or {}).get("cost_margin_config") or {}
+    return {name: value for name, value in saved.items() if name != CUSTOMER_MARGIN_KEY}
 
 
-async def save_margins(margins: Mapping[str, float | Mapping[str, float]]) -> None:
-    """LiteLLM bills a margin below zero as a discount, but its own endpoint refuses to save one.
-
-    The surcharge for LiteLLM's customer feature is kept in the same map, and stays as it is.
-    """
+async def drop_provider_margins() -> None:
+    """The surcharge for LiteLLM's customer feature is kept in the same map, and stays as it is."""
     import litellm
     from litellm.proxy import proxy_server
     from litellm.proxy.spend_tracking.customer_cost_margin import CUSTOMER_MARGIN_KEY
@@ -571,8 +607,7 @@ async def save_margins(margins: Mapping[str, float | Mapping[str, float]]) -> No
         config: Final = await proxy_server.proxy_config.get_config()
         saved: Final = config.setdefault("litellm_settings", {})
         before: Final = saved.get("cost_margin_config") or {}
-        kept: Final = {name: value for name, value in before.items() if name == CUSTOMER_MARGIN_KEY}
-        saved["cost_margin_config"] = {**kept, **margins}
+        saved["cost_margin_config"] = {name: value for name, value in before.items() if name == CUSTOMER_MARGIN_KEY}
         await proxy_server.proxy_config.save_config(new_config=config)
         litellm.cost_margin_config = saved["cost_margin_config"]
 

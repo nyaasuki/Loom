@@ -31,7 +31,7 @@ export const groupMap =
     const high = h - margin * 2;
     const at = (index: number, count: number) => margin + (high * (index + 0.5)) / Math.max(1, count);
     const gap = small ? 6 : 8;
-    const left = margin + (small ? 58 : 100);
+    const left = margin + (small ? 30 : 118);
     const middle = w * (small ? 0.4 : 0.42);
     const right = w - margin - (small ? 76 : 170);
     const dot = small ? 3.2 : 6.8;
@@ -41,7 +41,7 @@ export const groupMap =
         x: margin,
         y: at(index, tags.length) - 11,
         text: tag.label,
-        width: left - margin - 6,
+        width: left - margin + (small ? 4 : 0),
       })),
       ...channels.map((channel, index) => ({
         x: right + 12,

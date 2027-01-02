@@ -13,14 +13,14 @@ import { Glyph } from "@/dots/glyph.tsx";
 import { shapeOf } from "@/dots/patterns.ts";
 import { bigMark } from "@/dots/shapes.ts";
 import { cn } from "@/lib/cn.ts";
-import { actions, type Key, type Request, type Scope, type Tag, teamOf } from "@/lib/data";
+import { actions, type Key, type OfferedGroup, type Scope, type Tag, teamOf } from "@/lib/data";
 import { clock, money, when } from "@/lib/format";
-import { automaticChoice, lanesOf, tagFor } from "@/lib/groups.ts";
+import { lanesOf, tagName } from "@/lib/groups.ts";
 import { currentSession } from "@/lib/session.ts";
 import { Badge, Field, TextField } from "@/ui/basics";
 import { CopyField, Dialog, FormDialog } from "@/ui/dialog";
 import { Icon } from "@/ui/icon";
-import { type KnownGroup } from "./group-parts";
+import { TagMark } from "./group-parts";
 import {
   asLimit,
   isIncomplete,
@@ -49,13 +49,14 @@ export const refreshKeys = (client: QueryClient) =>
   client.invalidateQueries({ predicate: ({ queryKey: [first] }) => first === "keys" || first === "teams" });
 
 /** Where a key's line is. Administrators see teams in their own console. */
-export function lineLink(scope: Scope, token: string) {
-  if (scope === "mine") return linkOptions({ to: "/keys/$token", params: { token } });
-  if (scope === "all") return linkOptions({ to: "/admin/keys/$token", params: { token } });
+export function lineLink(scope: Scope, token: string, tag?: string) {
+  const search = tag ? { tag } : {};
+  if (scope === "mine") return linkOptions({ to: "/keys/$token", params: { token }, search });
+  if (scope === "all") return linkOptions({ to: "/admin/keys/$token", params: { token }, search });
   const params = { id: scope.slice(5), token };
   return currentSession()?.isAdmin
-    ? linkOptions({ to: "/admin/teams/$id/keys/$token", params })
-    : linkOptions({ to: "/teams/$id/keys/$token", params });
+    ? linkOptions({ to: "/admin/teams/$id/keys/$token", params, search })
+    : linkOptions({ to: "/teams/$id/keys/$token", params, search });
 }
 
 const useMark = (mark: string): Art => useCallback((area) => bigMark(mark, area, "ink"), [mark]);
@@ -136,7 +137,6 @@ export function CreateKey({
         {(id) => <Select id={id} value={lifetime} options={lifetimes} onChange={setLifetime} />}
       </Field>
       <ModelAccessField value={access} all={forUser !== undefined} onChange={setAccess} />
-      <p className="text-muted-foreground text-sm">建好以后，在线路页排主用和备用分组。</p>
     </FormDialog>
   );
 }
@@ -259,45 +259,43 @@ export function KeyStatus({ item }: { item: Key }) {
 /** As many groups as fit on a phone. */
 const SHOWN = 4;
 
-const choiceOf = (item: Key, groups: readonly KnownGroup[]) => item.metadata?.loom_groups ?? automaticChoice(groups);
-
-/** The key's groups as a row of icons, one row for each order it has. Tags with the same order share a row. */
-export function Ways({ item, groups, scope }: { item: Key; groups: readonly KnownGroup[] | undefined; scope: Scope }) {
-  if (!groups) return null;
-  const rows: { tags: string[]; ids: readonly string[] }[] = [];
-  for (const { tag, ids } of lanesOf(choiceOf(item, groups), groups)) {
-    const same = tag === null ? undefined : rows.find((row) => row.ids.join() === ids.join());
-    if (same && tag) same.tags.push(tag);
-    else rows.push({ tags: tag === null ? [] : [tag], ids });
-  }
-  const general = item.metadata?.loom_groups ? "默认" : rows.length > 1 ? "其他" : "自动";
-  return rows.map(({ tags, ids }) => (
+/** The key's groups as rows of icons, one for each tag. */
+export function Ways({
+  item,
+  groups,
+  tags,
+  scope,
+}: {
+  item: Key;
+  groups: readonly OfferedGroup[] | undefined;
+  tags: readonly Tag[] | undefined;
+  scope: Scope;
+}) {
+  if (!groups || !tags) return null;
+  const choice = item.metadata?.loom_groups ?? null;
+  return lanesOf(choice, groups, tags).map(({ tag, ids }) => (
     <Link
-      key={tags[0] ?? ""}
-      {...lineLink(scope, item.token)}
+      key={tag}
+      {...lineLink(scope, item.token, tag)}
       data-way={item.token}
-      data-tags={JSON.stringify(tags)}
+      data-tag={tag}
       className="hover:bg-accent flex min-h-[42px] min-w-0 items-center gap-3 rounded-[14px] px-2.5 transition-colors"
     >
-      <span className="text-muted-foreground w-28 shrink-0 truncate text-[15px]" title={tags.join("、") || undefined}>
-        {tags.length > 1 ? `${tags[0]} 等 ${tags.length} 类` : tags[0] ?? general}
+      <span className="text-muted-foreground flex w-26 shrink-0 items-center gap-2 text-[15px]">
+        {tag ? <TagMark name={tag} /> : null}
+        <span className="truncate">{tagName(tag)}</span>
       </span>
       <span className="inline-flex min-w-0 items-center overflow-hidden">
         {ids.slice(0, SHOWN).map((id, index) => {
           const group = groups.find((other) => other.id === id);
           return (
-            <span
-              key={id}
-              className="inline-flex items-center"
-              title={group ? `${group.name}${group.enabled === false ? "，已停用" : ""}` : "已不可用的分组"}
-              data-group={id}
-            >
+            <span key={id} className="inline-flex items-center" title={group?.name ?? "已不可用的分组"} data-group={id}>
               {index > 0 ? <Joint /> : null}
               <Icon
                 icon={group?.icon ?? ""}
                 name={group?.name ?? "?"}
                 size="sm"
-                className={cn("bg-card", (!group || group.enabled === false) && "opacity-40")}
+                className={cn("bg-card", !group && "opacity-40")}
               />
             </span>
           );
@@ -316,23 +314,12 @@ export function Ways({ item, groups, scope }: { item: Key; groups: readonly Know
 
 /** Lights up the icons on a key's card in the order a request passed them. */
 export function lightWay(
-  request: Request,
-  keys: readonly Key[] | undefined,
-  groups: readonly KnownGroup[] | undefined,
-  tags: readonly Tag[] | undefined,
+  token: string,
+  tag: string | null | undefined,
+  stops: readonly { id: string; bad: boolean }[],
 ) {
-  const key = keys?.find((item) => item.token === request.key);
-  if (!key || !groups || !tags || field.calm) return;
-  const choice = choiceOf(key, groups);
-  const tag = tagFor(request.model ?? "", choice, lanesOf(choice, groups), tags);
-  const way = [...document.querySelectorAll<HTMLElement>(`[data-way="${CSS.escape(key.token)}"]`)].find((row) => {
-    const own = JSON.parse(row.dataset.tags ?? "[]") as string[];
-    return tag === null ? own.length === 0 : own.includes(tag);
-  });
-  if (!way) return;
-  const stops = request.steps.flatMap((step) =>
-    step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [],
-  );
+  const way = document.querySelector(`[data-way="${CSS.escape(token)}"][data-tag="${CSS.escape(tag ?? "")}"]`);
+  if (!way || field.calm) return;
   stops.forEach(({ id, bad }, index) => {
     const icon = way.querySelector(`[data-group="${CSS.escape(id)}"] [aria-hidden]:last-child`);
     icon?.animate(
@@ -462,6 +449,7 @@ export function KeyRow({
   index,
   owner,
   groups,
+  tags,
   scope,
   onEdit,
   children,
@@ -470,7 +458,8 @@ export function KeyRow({
   index: number;
   /** Who pays for it or made it. */
   owner: ReactNode;
-  groups: readonly KnownGroup[] | undefined;
+  groups: readonly OfferedGroup[] | undefined;
+  tags: readonly Tag[] | undefined;
   scope: Scope;
   onEdit: () => void;
   children?: ReactNode;
@@ -491,7 +480,7 @@ export function KeyRow({
         <KeyStatus item={item} />
       </div>
       <div className="min-w-0 max-lg:col-span-3 max-lg:row-start-2 max-lg:-ml-2.5">
-        <Ways item={item} groups={groups} scope={scope} />
+        <Ways item={item} groups={groups} tags={tags} scope={scope} />
       </div>
       <div className="leading-snug max-lg:text-right">
         {spentOf(item)}

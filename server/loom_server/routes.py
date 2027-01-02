@@ -24,6 +24,7 @@ from loom_server import (
     requests,
     routing,
     settings,
+    tags,
     teams,
     upstream,
     usage,
@@ -103,7 +104,7 @@ class ModelChannel(BaseModel):
 
 
 class KeyGroups(BaseModel):
-    """Null returns to the groups marked as automatic."""
+    """Null returns to the administrator's order."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -199,8 +200,10 @@ async def refresh_my_payment(caller: Caller, payment: str) -> Row:
 async def my_models(request: Request, caller: Caller) -> Row:
     """What each group charges for a model. LiteLLM's own list shows what it costs the operator."""
     offers: Final = (await call_as(request, "GET", "/model_group/info")).json()["data"]
-    configured: Final = tuple(map(pricing.configured_model, await upstream.deployments(request.app)))
     plan: Final = await routing.plan()
+    configured: Final = tuple(
+        pricing.sold(pricing.configured_model(entry), plan) for entry in await upstream.deployments(request.app)
+    )
     return {"items": pricing.offered_models(offers, configured, plan, str(caller["user_id"]))}
 
 
@@ -660,6 +663,12 @@ async def models(request: Request, _: Admin) -> Row:
     return {"items": await _configured_models(request)}
 
 
+@router.put("/admin/models/price")
+async def set_price(request: Request, _: Admin, wanted: pricing.NamePrice) -> Row:
+    await pricing.set_price(request.app, wanted)
+    return {}
+
+
 @router.get("/admin/models/health")
 async def model_health(_: Admin, days: Annotated[int, Query(ge=1, le=30)] = 7) -> Row:
     return {**await checks.history(days), "every_hours": (await settings.read_settings()).model_check_hours}
@@ -736,9 +745,9 @@ async def all_groups(_: Admin) -> Row:
 
 
 @router.post("/admin/groups")
-async def create_group(_: Admin, form: groups.GroupForm) -> Row:
+async def create_group(operator: Admin, form: groups.GroupForm) -> Row:
     await channels.check_exist(form.channels)
-    return {"id": await groups.save(form)}
+    return {"id": await groups.save(form, operator)}
 
 
 @router.put("/admin/groups/order")
@@ -748,9 +757,9 @@ async def order_groups(_: Admin, wanted: groups.GroupOrder) -> Row:
 
 
 @router.put("/admin/groups/{group_id}")
-async def update_group(_: Admin, group_id: groups.GroupId, form: groups.GroupForm) -> Row:
+async def update_group(operator: Admin, group_id: groups.GroupId, form: groups.GroupForm) -> Row:
     await channels.check_exist(form.channels)
-    return {"id": await groups.save(form, group_id)}
+    return {"id": await groups.save(form, operator, group_id)}
 
 
 @router.delete("/admin/groups/{group_id}")
@@ -759,16 +768,21 @@ async def delete_group(_: Admin, group_id: groups.GroupId) -> Row:
     return {"id": group_id}
 
 
+@router.get("/admin/tags")
+async def all_tags(request: Request, _: Admin) -> Row:
+    return await tags.listed(request.app)
+
+
 @router.put("/admin/tags")
-async def save_tag(_: Admin, tag: groups.TagForm) -> Row:
-    await groups.save_tag(tag)
-    return {"name": tag.name}
+async def save_tags(_: Admin, form: tags.TagsForm) -> Row:
+    await tags.save(form)
+    return {}
 
 
-@router.delete("/admin/tags")
-async def delete_tag(_: Admin, name: str) -> Row:
-    await groups.delete_tag(name)
-    return {"name": name}
+@router.post("/admin/tags/convert")
+async def convert_markups(request: Request, _: Admin) -> Row:
+    """Puts markups by tag in the place of those by provider that earlier versions of Loom saved."""
+    return {"converted": await tags.convert(request.app)}
 
 
 @router.post("/admin/session/uncap")
@@ -797,7 +811,8 @@ async def set_user_groups(operator: Admin, wanted: groups.UserAccess) -> Row:
 
 async def _configured_models(request: Request) -> tuple[dict[str, object], ...]:
     response: Final = await call_as(request, "GET", "/v1/model/info")
-    return tuple(pricing.configured_model(entry) for entry in response.json()["data"])
+    plan: Final = await routing.plan()
+    return tuple(pricing.sold(pricing.configured_model(entry), plan) for entry in response.json()["data"])
 
 
 @router.get("/admin/prices/status")
@@ -823,12 +838,6 @@ async def schedule_prices(request: Request, _: Admin, schedule: PriceSchedule) -
     if schedule.hours is None:
         return (await call_as(request, "DELETE", "/schedule/model_cost_map_reload")).json()
     return (await call_as(request, "POST", "/schedule/model_cost_map_reload", params={"hours": schedule.hours})).json()
-
-
-@router.put("/admin/markup")
-async def save_markup(_: Admin, margins: dict[str, pricing.Margin]) -> Row:
-    await pricing.save_margins(margins)
-    return {"saved": True}
 
 
 @router.get("/admin/prices/changes")

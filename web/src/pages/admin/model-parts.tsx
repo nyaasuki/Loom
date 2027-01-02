@@ -1,6 +1,7 @@
 /** Testing models: one real request each, with the results kept as a row of dots. */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { Textarea } from "@/components/ui/input";
 import type { Scene } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import type { Dot } from "@/dots/pool.ts";
@@ -8,6 +9,7 @@ import { useScene, useSize } from "@/dots/use-field.ts";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Health, queries } from "@/lib/data";
 import { count, when } from "@/lib/format.ts";
+import { Field } from "@/ui/basics";
 
 export type Probe = { busy: boolean; ok?: boolean; ms?: number | null; error?: string | null };
 const AT_ONCE = 5;
@@ -122,4 +124,21 @@ export function Pulse({ probe, health, name }: { probe: Probe | undefined; healt
     ? `${name} 近 30 天测试 ${count(health.checks)} 次，通过 ${count(health.passed)} 次`
     : `${name} 还没有测试记录`;
   return <div ref={ref} role="img" aria-label={label} title={label} className="h-6 min-w-0" />;
+}
+
+export function ModelLines({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <Field label="手动添加（每行一个）" hint="名称不同时写成“名称 = 供应商模型”。同名模型可跨渠道切换。">
+      {(id) => (
+        <Textarea
+          id={id}
+          rows={4}
+          spellCheck={false}
+          placeholder={"gpt-4o\nclaude-sonnet = claude-sonnet-4-5"}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+    </Field>
+  );
 }

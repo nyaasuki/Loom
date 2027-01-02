@@ -230,7 +230,8 @@ async def _apply(
     """What could not be changed is left for the next check, which finds it in the same way."""
     plan: Final = compare(names, known, await _held(app, channel_id, settings))
     priced, rows = await official.prices(settings.provider, plan.add)
-    unpriced: Final = frozenset(plan.add) - priced
+    own: Final = pricing.own_prices([pricing.configured_model(entry) for entry in await upstream.deployments(app)])
+    unpriced: Final = frozenset(plan.add) - priced - frozenset(own)
     problems: Final[dict[str, str]] = {}
 
     async def attempt(name: str, work: Awaitable[None]) -> bool:
@@ -242,7 +243,7 @@ async def _apply(
         return True
 
     def new(name: str) -> Row:
-        model: Final = settings.new_model(channel_id, name, name, rows.get(name))
+        model: Final = settings.new_model(channel_id, name, name, rows.get(name), own.get(name))
         # Without a price there is no row of the price table to keep either.
         return {**model, **paused("unpriced")} if name in unpriced else model
 

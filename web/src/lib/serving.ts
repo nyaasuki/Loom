@@ -20,25 +20,31 @@ export function shadowOf(group: Group, groups: readonly Group[], channels: reado
   return before.find((other) => own.every((channel) => other.channels.includes(channel.id))) ?? null;
 }
 
+/** Why users get nothing from a channel, or null when they do. */
+export function faultOf(channel: Channel, groups: readonly Group[]): string | null {
+  if (channel.models.length === 0) return "没有模型";
+  if (channel.models.every((model) => model.blocked)) return "模型均已停用";
+  const holding = groups.filter((group) => group.channels.includes(channel.id));
+  if (holding.length === 0) return "没有加入分组";
+  return holding.every((group) => !group.enabled) ? "分组均已停用" : null;
+}
+
 /**
- * The channels in the order in which a request of a key without its own choice tries them: group by group, and within
- * a group by priority. Equal steps share the requests by weight. Without an automatic group the others stand in.
+ * The channels in the order in which a request that follows the recommended order tries them: group by group, and in a
+ * group as they are ordered there. Equal steps share the requests by weight.
  */
 export function inTurn(channels: readonly Channel[], groups: readonly Group[]): { channel: Channel; step: number }[] {
-  const order = (open: readonly Group[]) =>
-    channels.flatMap((channel) => {
-      const at = open.findIndex((group) => group.channels.includes(channel.id));
-      return at < 0 ? [] : [{ channel, at }];
-    });
-  const open = groups.filter((group) => group.enabled);
-  const automatic = order(open.filter((group) => group.automatic));
-  const found = (automatic.some(({ channel }) => channel.enabled) ? automatic : order(open)).toSorted(
-    (a, b) => a.at - b.at || a.channel.rules.priority - b.channel.rules.priority,
-  );
+  const found: { channel: Channel; step: number }[] = [];
   let step = -1;
-  return found.map(({ channel, at }, index) => {
-    const last = found[index - 1];
-    if (!last || last.at !== at || last.channel.rules.priority !== channel.rules.priority) step += 1;
-    return { channel, step };
-  });
+  for (const group of groups.filter((other) => other.enabled && other.automatic)) {
+    let first = true;
+    for (const id of group.channels) {
+      const channel = channels.find((other) => other.id === id);
+      if (!channel || found.some((other) => other.channel === channel)) continue;
+      if (first || !group.together.includes(id)) step += 1;
+      first = false;
+      found.push({ channel, step });
+    }
+  }
+  return found;
 }

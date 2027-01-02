@@ -2,10 +2,9 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from typing import Final
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from loom_server import upstream
@@ -111,15 +110,7 @@ async def price_changes(models: tuple[str, ...] | None, page: int, page_size: in
     return {"total": rows[0]["total"] if rows else 0, "items": rows}
 
 
-@dataclass(frozen=True, slots=True)
-class Markup:
-    """A request that costs LiteLLM's price is billed at price * factor + fee."""
-
-    factor: float
-    fee: float
-
-    def price(self, cost: float | None) -> float | None:
-        return None if cost is None else cost * self.factor
+HIGHEST: Final = 10
 
 
 class Margin(BaseModel):
@@ -127,22 +118,58 @@ class Margin(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
-    percentage: float = Field(default=0, ge=-1, le=10)
+    percentage: float = Field(default=0, ge=-1, le=HIGHEST)
     fixed_amount: float = Field(default=0, ge=0)
 
 
-async def save_margins(margins: Mapping[str, Margin]) -> None:
-    unknown: Final = sorted(name for name in margins if not upstream.takes_margin(name))
-    if unknown:
-        raise HTTPException(400, f"These providers do not exist: {', '.join(unknown)}")
-    await upstream.save_margins(
-        {name: margin.model_dump() if margin.fixed_amount else margin.percentage for name, margin in margins.items()}
-    )
+class NamePrice(BaseModel):
+    """What one token costs. One price holds for a name, whichever channel answers. Null returns to the official one."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    class Price(BaseModel):
+        model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+        input: float = Field(ge=0, le=1)
+        output: float = Field(ge=0, le=1)
+
+    name: str = Field(min_length=1, max_length=200)
+    price: Price | None
 
 
-def markup_for(provider: str | None) -> Markup:
-    fee: Final = upstream.adjusted_cost(0.0, provider)
-    return Markup(factor=round(upstream.adjusted_cost(1.0, provider) - fee, 10), fee=fee)
+async def set_price(app: FastAPI, wanted: NamePrice) -> None:
+    models: Final = tuple(configured_model(entry) for entry in await upstream.deployments(app))
+    found: Final = tuple(model for model in models if model["name"] == wanted.name and model["editable"])
+    if not found:
+        raise HTTPException(404, "No model of this name can be changed here")
+    price: Final = wanted.price
+    for model in found:
+        await upstream.update_model(
+            app, str(model["id"]), {"litellm_params": own_price(price.input, price.output) if price else own_price()}
+        )
+
+
+def own_price(input_cost: object = None, output_cost: object = None) -> Row:
+    return {_FIELDS["input"]: input_cost, _FIELDS["output"]: output_cost}
+
+
+def own_prices(models: Sequence[Row]) -> Mapping[str, Row]:
+    """What an administrator set, by name, for channels that get the same model later."""
+    return {str(m["name"]): own_price(m["input"], m["output"]) for m in models if m["own_price"]}
+
+
+def sold(model: Row, plan: Plan) -> dict[str, object]:
+    """Adds the tag and what it puts on top of LiteLLM's price, which can have a discount or margin of its own."""
+    name: Final = str(model["name"])
+    tag: Final = plan.tag_of(name)
+    markup: Final = plan.markup(name)
+    fee: Final = upstream.adjusted_cost(0.0, model["provider"])
+    factor: Final = upstream.adjusted_cost(1.0, model["provider"]) - fee
+    return {
+        **model,
+        "tag": tag.name if tag else None,
+        "markup": {"factor": round(factor * markup.factor, 10), "fee": fee * markup.factor + markup.fee},
+    }
 
 
 def offered_models(
@@ -150,13 +177,13 @@ def offered_models(
 ) -> tuple[dict[str, object], ...]:
     """What each group charges. Group null stands for models outside any channel, which have no ratio."""
     usable: Final = tuple(group for group in plan.groups.values() if plan.open_to(group, (user_id,)))
-    open_channels: Final = {channel for channel, settings in plan.channels.items() if settings.enabled}
+    open_channels: Final = {channel for channel, enabled in plan.channels.items() if enabled}
 
     def offers(name: object) -> tuple[dict[str, object], ...]:
         serving: Final = tuple(entry for entry in configured if entry["name"] == name and not entry["blocked"])
         outside: Final = tuple(entry for entry in serving if entry["channel"] not in plan.channels)
         grouped: Final = (
-            (group, tuple(entry for entry in serving if entry["channel"] in group.channels & open_channels))
+            (group, tuple(entry for entry in serving if entry["channel"] in group.channels.keys() & open_channels))
             for group in usable
         )
         return (
@@ -167,6 +194,7 @@ def offered_models(
     return tuple(
         {
             "name": model["model_group"],
+            "tag": tag.name if (tag := plan.tag_of(str(model["model_group"]))) else None,
             "mode": model.get("mode"),
             "max_input_tokens": model.get("max_input_tokens"),
             "offers": found,
@@ -180,18 +208,18 @@ def _offer(
     group_id: str | None, ratio: float, automatic: bool, entries: Sequence[Mapping[str, object]]
 ) -> dict[str, object]:
     """Several channels can serve one name. The highest price is shown, so a request never costs more than that."""
-    marked: Final = tuple((Markup(**entry["markup"]), entry) for entry in entries)
+    marked: Final = tuple((entry["markup"], entry) for entry in entries)
 
     def highest(column: str) -> float | None:
-        prices: Final = (markup.price(entry[column]) for markup, entry in marked)
-        return max((price * ratio for price in prices if price is not None), default=None)
+        prices: Final = (entry[column] * markup["factor"] for markup, entry in marked if entry[column] is not None)
+        return max((price * ratio for price in prices), default=None)
 
     return {
         "group": group_id,
         "automatic": automatic,
         "input": highest("input"),
         "output": highest("output"),
-        "fee": max(markup.fee for markup, _ in marked) * ratio,
+        "fee": max(markup["fee"] for markup, _ in marked) * ratio,
     }
 
 
@@ -211,14 +239,11 @@ def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
     params: Final = entry.get("litellm_params") or {}
     info: Final = entry.get("model_info") or {}
     prices: Final = listed_prices(info)
-    provider: Final = upstream.billing_provider(params)
-    markup: Final = markup_for(provider)
     return {
         "id": info.get("id"),
         "name": entry.get("model_name"),
         "target": params.get("model"),
-        "provider": provider,
-        "markup": {"factor": markup.factor, "fee": markup.fee},
+        "provider": upstream.billing_provider(params),
         "price_key": info.get("key"),
         # A model that stands for itself is how the console undoes a match, because LiteLLM cannot clear this field.
         "priced_as": base if (base := info.get("base_model")) != params.get("model") else None,

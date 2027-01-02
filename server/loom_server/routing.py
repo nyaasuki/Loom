@@ -1,4 +1,4 @@
-"""Decides which group and channel answer a request, and what the group charges.
+"""Decides which group and channel answer a request, and what it costs.
 
 LiteLLM's router asks again for every retry and every backup model, so those obey the same rules. LiteLLM has a
 priority of its own (`order`), but it is one fixed order for everyone. The ordering happens here so that a key can
@@ -7,6 +7,7 @@ have its own.
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -15,7 +16,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from loom_server import upstream
-from loom_server.upstream import Asked, Attempt, Candidate, Charge, Served, Step
+from loom_server.upstream import Asked, Attempt, Candidate, Charge, Row, Served, Step
 
 # Every worker rereads the tables after this long, so a change reaches all of them within it.
 _FRESH_SECONDS: Final = 5.0
@@ -23,57 +24,131 @@ _refreshing: Final = asyncio.Lock()
 
 _READ_GROUPS: Final = """
 SELECT id, name, icon, note, ratio::float8 AS ratio, enabled, selectable, automatic,
-       to_jsonb(channels)::text AS channels, to_jsonb(tags)::text AS tags
+       to_jsonb(channels)::text AS channels, to_jsonb(together)::text AS together
 FROM loom.channel_group ORDER BY position, created_at, id
 """
 _READ_CHANNELS: Final = """
-SELECT credential_name AS id, (credential_info #>> '{loom_channel,rules,priority}')::int AS priority,
-       (credential_info #>> '{loom_channel,enabled}')::bool AS enabled
+SELECT credential_name AS id, (credential_info #>> '{loom_channel,enabled}')::bool AS enabled
 FROM "LiteLLM_CredentialsTable" WHERE credential_info ? 'loom_channel'
 """
-_READ_TAGS: Final = "SELECT name, to_jsonb(keywords)::text AS keywords FROM loom.group_tag ORDER BY created_at, name"
+_READ_TAGS: Final = """
+SELECT name, icon, to_jsonb(keywords)::text AS keywords, percentage, fixed_amount
+FROM loom.group_tag ORDER BY position, created_at, name
+"""
+_READ_OTHER: Final = "SELECT value::text AS value FROM loom.setting WHERE key = 'other_markup'"
 _READ_ACCESS: Final = "SELECT user_id, group_id, allowed FROM loom.group_access"
 _READ_ADMINS: Final = """SELECT user_id FROM "LiteLLM_UserTable" WHERE user_role = 'proxy_admin'"""
 
+# Stands in the place of a tag's name for models that no tag covers.
+OTHER: Final = ""
+# A keyword this short only counts at the start of a word. Otherwise o3 would cover pro3 too.
+_SHORT: Final = 2
+
 
 class Choice(BaseModel):
-    """A key's own groups, best first. tags holds another order for the models a tag covers."""
+    """What a key says about its groups, best first. tags holds the order for the models of one tag.
+
+    groups is one order for everything, as keys had before each tag got its own. It says nothing about a tag that none
+    of its groups has. Whatever no order covers follows the administrator's.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    groups: tuple[str, ...] = Field(max_length=50)
-    tags: dict[str, tuple[str, ...]] = Field(default_factory=dict, max_length=50)
+    groups: tuple[str, ...] | None = Field(default=None, max_length=50)
+    tags: dict[str, tuple[str, ...]] = Field(default_factory=dict, max_length=200)
+
+    def named(self) -> frozenset[str]:
+        """Every group it mentions."""
+        return frozenset((*(self.groups or ()), *(group for order in self.tags.values() for group in order)))
 
 
 @dataclass(frozen=True, slots=True)
 class Group:
+    """channels tells how late each one's turn comes. Those with the same number share requests by weight."""
+
     id: str
     name: str
     ratio: float = 1.0
-    channels: frozenset[str] = frozenset()
-    tags: tuple[str, ...] = ()
+    channels: Mapping[str, int] = field(default_factory=dict)
     note: str = ""
     enabled: bool = True
     selectable: bool = True
-    automatic: bool = False
+    automatic: bool = True
     icon: str = ""
 
 
 @dataclass(frozen=True, slots=True)
-class Channel:
-    priority: int = 1
-    enabled: bool = True
+class Markup:
+    """A request that costs the official price is billed at price * factor + fee, before the group's ratio."""
+
+    factor: float = 1.0
+    fee: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Tag:
+    """Without a markup of its own it follows the one for all other models."""
+
+    name: str
+    keywords: tuple[str, ...]
+    icon: str = ""
+    markup: Markup | None = None
+
+    def covers(self, model: str) -> bool:
+        return any(_found(word.lower(), model.lower()) for word in self.keywords)
+
+
+def _found(word: str, model: str) -> bool:
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(word)}", model)) if len(word) <= _SHORT else word in model
 
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """groups and tags are in the administrator's order."""
+    """groups and tags are in the administrator's order.
+
+    offers names the models each channel has, and live those of them that are switched on.
+    """
 
     groups: Mapping[str, Group] = field(default_factory=dict)
-    channels: Mapping[str, Channel] = field(default_factory=dict)
-    tags: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    channels: Mapping[str, bool] = field(default_factory=dict)
+    tags: tuple[Tag, ...] = ()
+    other: Markup = Markup()
     access: Mapping[tuple[str, str], bool] = field(default_factory=dict)
     admins: frozenset[str] = frozenset()
+    offers: Mapping[str | None, frozenset[str]] = field(default_factory=dict)
+    live: Mapping[str | None, frozenset[str]] = field(default_factory=dict)
+    # Worked out once, since every request asks several times. A plan only lasts for seconds.
+    _tags: dict[str, Tag | None] = field(default_factory=dict, compare=False, repr=False)
+    _kinds: dict[str, tuple[str, ...]] = field(default_factory=dict, compare=False, repr=False)
+
+    def tag_of(self, model: str) -> Tag | None:
+        """The first that covers it, so a model has one tag and one markup."""
+        if model not in self._tags:
+            self._tags[model] = next((tag for tag in self.tags if tag.covers(model)), None)
+        return self._tags[model]
+
+    def kind_of(self, model: str) -> str:
+        tag: Final = self.tag_of(model)
+        return tag.name if tag else OTHER
+
+    def markup(self, model: str) -> Markup:
+        tag: Final = self.tag_of(model)
+        return tag.markup if tag and tag.markup else self.other
+
+    def kinds(self, group: Group) -> tuple[str, ...]:
+        """The tags of the models it has, also while they are switched off, in the administrator's order."""
+        if group.id not in self._kinds:
+            found: Final = {self.kind_of(model) for channel in group.channels for model in self.offers.get(channel, ())}
+            self._kinds[group.id] = tuple(name for name in (*(tag.name for tag in self.tags), OTHER) if name in found)
+        return self._kinds[group.id]
+
+    def sources(self, group: Group, kind: str) -> frozenset[str]:
+        """The channels that can answer for it right now."""
+        return frozenset(
+            channel
+            for channel in group.channels
+            if self._serves(group, channel) and any(self.kind_of(m) == kind for m in self.live.get(channel, ()))
+        )
 
     def open_to(self, group: Group, users: Sequence[str]) -> bool:
         """Administrators may use groups that are closed to users, unless someone barred them by name."""
@@ -82,15 +157,29 @@ class Plan:
         )
 
     def order(self, asked: Asked, model: str) -> tuple[Group | None, ...]:
-        """None stands for models outside any channel, which only keys without a choice can use, as a last resort."""
-        choice: Final = _choice(asked)
-        if choice is None:
-            return (*(g for g in self.groups.values() if g.automatic and self.open_to(g, asked.users)), None)
-        first: Final = next(
-            (choice.tags[tag] for tag, words in self.tags.items() if tag in choice.tags and _covers(words, model)), ()
+        """None stands for models outside any channel, which only requests without an order can use, as a last resort.
+
+        With two choices, only what both allow is used.
+        """
+        kind: Final = self.kind_of(model)
+        first, *others = [self._ordered(choice, kind) for choice in _choices(asked)]
+        return tuple(
+            group
+            for group in first
+            if all(group in other for other in others) and (group is None or self.open_to(group, asked.users))
         )
-        ids: Final = dict.fromkeys((*(i for i in first if i in choice.groups), *choice.groups))
-        return tuple(g for i in ids if (g := self.groups.get(i)) and self.open_to(g, asked.users))
+
+    def _ordered(self, choice: Choice, kind: str) -> tuple[Group | None, ...]:
+        """A group the caller may not use any more still counts here. Losing one must not move a key to a dearer one."""
+        chosen: Final = choice.tags.get(kind, choice.groups if self._speaks_of(choice, kind) else None)
+        if chosen is None:
+            return (*(group for group in self.groups.values() if group.automatic), None)
+        return tuple(group for i in dict.fromkeys(chosen) if (group := self.groups.get(i)))
+
+    def _speaks_of(self, choice: Choice, kind: str) -> bool:
+        if not choice.groups:
+            return choice.groups is not None
+        return any(kind in self.kinds(group) for i in choice.groups if (group := self.groups.get(i)))
 
     def group_for(self, asked: Asked, model: str, channel: str | None) -> Group | None:
         """Raises LookupError when no group of the caller serves the channel.
@@ -99,32 +188,33 @@ class Plan:
         holds the channel. That lets billing find it again from the deployment alone.
         """
         for group in self.order(asked, model):
-            if channel not in self.channels if group is None else self._serves(group, channel):
+            if self._holds(group, channel):
                 return group
         raise LookupError(channel)
 
+    def _holds(self, group: Group | None, channel: str | None) -> bool:
+        return channel not in self.channels if group is None else self._serves(group, channel)
+
     def _serves(self, group: Group, channel: str | None) -> bool:
-        return channel in group.channels and channel in self.channels and self.channels[channel].enabled
+        return channel in group.channels and self.channels.get(channel or "", False)
 
     def pick(self, asked: Asked, model: str, candidates: Sequence[Candidate]) -> frozenset[str]:
         """The best channel not tried yet. LiteLLM then spreads requests over its deployments by weight."""
         order: Final = self.order(asked, model)
-        ranks: Final = {
-            c.id: (place, self.channels[c.channel].priority if c.channel in self.channels else 0)
-            for c in candidates
-            if (place := self._place(order, c.channel)) is not None
-        }
+        ranks: Final = {c.id: rank for c in candidates if (rank := self._rank(order, c.channel)) is not None}
         untried: Final = {i: rank for i, rank in ranks.items() if i not in asked.tried} or ranks
         best: Final = min(untried.values(), default=None)
         return frozenset(i for i, rank in untried.items() if rank == best)
 
-    def _place(self, order: Sequence[Group | None], channel: str | None) -> int | None:
-        serving: Final = (
-            place
-            for place, group in enumerate(order)
-            if (channel not in self.channels if group is None else self._serves(group, channel))
-        )
-        return next(serving, None)
+    def _rank(self, order: Sequence[Group | None], channel: str | None) -> tuple[int, int] | None:
+        """The place of the first group that holds the channel, and the channel's own in there.
+
+        So a channel gets one turn, and a later group that shares it only adds its other channels.
+        """
+        for place, group in enumerate(order):
+            if self._holds(group, channel):
+                return place, group.channels[str(channel)] if group else 0
+        return None
 
     def charge(self, asked: Asked, model: str, channel: str | None) -> Charge | None:
         try:
@@ -181,27 +271,22 @@ class Plan:
         except LookupError:
             return None
 
-    def highest_ratio(self, asked: Asked) -> float:
-        """For holding back enough balance before anyone knows which group will answer."""
-        choice: Final = _choice(asked)
-        chosen: Final = (g for g in self.groups.values() if (g.automatic if choice is None else g.id in choice.groups))
-        ratios: Final = tuple(g.ratio for g in chosen if self.open_to(g, asked.users))
-        return max(ratios, default=1.0) if choice is not None else max((1.0, *ratios))
+    def highest(self, asked: Asked, model: str, channels: Sequence[str | None]) -> float:
+        """What multiplies the official price at most. Holds back enough balance before a group has answered."""
+        ratios: Final = (
+            group.ratio if group else 1.0
+            for group in self.order(asked, model)
+            if any(self._holds(group, channel) for channel in channels)
+        )
+        return max(ratios, default=1.0) * self.markup(model).factor
 
 
-def _covers(keywords: Sequence[str], model: str) -> bool:
-    return any(word.lower() in model.lower() for word in keywords)
-
-
-def _choice(asked: Asked) -> Choice | None:
-    """A choice that can't be read allows nothing. With two of them, only what both contain is used."""
-    if not asked.choices:
-        return None
+def _choices(asked: Asked) -> tuple[Choice, ...]:
+    """A choice that can't be read allows nothing."""
     try:
-        first, *others = (Choice.model_validate(raw) for raw in asked.choices)
+        return tuple(Choice.model_validate({} if raw is None else raw) for raw in asked.choices) or (Choice(),)
     except ValidationError:
-        return Choice(groups=())
-    return first.model_copy(update={"groups": tuple(g for g in first.groups if all(g in o.groups for o in others))})
+        return (Choice(groups=()),)
 
 
 _latest: Plan = Plan()
@@ -223,25 +308,42 @@ async def reread() -> None:
     groups: Final = await upstream.query(_READ_GROUPS)
     channels: Final = await upstream.query(_READ_CHANNELS)
     tags: Final = await upstream.query(_READ_TAGS)
+    other: Final = await upstream.query(_READ_OTHER)
     access: Final = await upstream.query(_READ_ACCESS)
     admins: Final = await upstream.query(_READ_ADMINS)
+    held: Final = upstream.models_by_channel()
     _latest = Plan(
-        groups={
-            str(row["id"]): Group(
-                **{
-                    **row,
-                    "channels": frozenset(json.loads(str(row["channels"]))),
-                    "tags": tuple(json.loads(str(row["tags"]))),
-                }
+        groups={str(row["id"]): _group_from(row) for row in groups},
+        channels={str(row["id"]): bool(row["enabled"]) for row in channels},
+        tags=tuple(
+            Tag(
+                str(row["name"]),
+                tuple(json.loads(str(row["keywords"]))),
+                str(row["icon"]),
+                None if row["percentage"] is None else added(row["percentage"], row["fixed_amount"]),
             )
-            for row in groups
-        },
-        channels={str(row["id"]): Channel(int(str(row["priority"])), bool(row["enabled"])) for row in channels},
-        tags={str(row["name"]): tuple(json.loads(str(row["keywords"]))) for row in tags},
+            for row in tags
+        ),
+        other=added(**json.loads(str(other[0]["value"]))) if other else Markup(),
         access={(str(row["user_id"]), str(row["group_id"])): bool(row["allowed"]) for row in access},
         admins=frozenset(str(row["user_id"]) for row in admins),
+        offers={channel: frozenset(names) for channel, names in held.items()},
+        live={channel: frozenset(name for name, on in names.items() if on) for channel, names in held.items()},
     )
     _read_at = started
+
+
+def added(percentage: object, fixed_amount: object) -> Markup:
+    return Markup(round(1 + float(str(percentage)), 10), float(str(fixed_amount)))
+
+
+def _group_from(row: Row) -> Group:
+    together: Final = set(json.loads(str(row["together"])))
+    turns: Final[dict[str, int]] = {}
+    for channel in json.loads(str(row["channels"])):
+        last = max(turns.values(), default=0)
+        turns[channel] = last if channel in together and turns else last + 1
+    return Group(**{**{name: value for name, value in row.items() if name != "together"}, "channels": turns})
 
 
 async def pick(asked: Asked, model: str, candidates: Sequence[Candidate]) -> frozenset[str]:
@@ -271,5 +373,10 @@ def trail(
     return _latest.trail(asked, attempts, model, channels, answered)
 
 
-def highest_ratio(asked: Asked) -> float:
-    return _latest.highest_ratio(asked)
+def added_to(model: str) -> tuple[float, float]:
+    markup: Final = _latest.markup(model)
+    return markup.factor, markup.fee
+
+
+def highest(asked: Asked, model: str, channels: Sequence[str | None]) -> float:
+    return _latest.highest(asked, model, channels)

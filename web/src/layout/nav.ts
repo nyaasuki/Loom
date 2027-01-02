@@ -28,6 +28,17 @@ export const userNav: readonly NavGroup[] = [
 
 export const adminNav: readonly NavGroup[] = [
   { name: "概览", mark: "home", pages: [{ to: "/admin", name: "概览" }] },
+  // In the order in which a model is set up: where it comes from, what it costs, and who gets it at which price.
+  {
+    name: "接入",
+    mark: "route",
+    pages: [
+      { to: "/admin/channels", name: "渠道" },
+      { to: "/admin/models", name: "模型" },
+      { to: "/admin/markup", name: "标签与加价" },
+      { to: "/admin/groups", name: "分组" },
+    ],
+  },
   {
     name: "用户",
     mark: "users",
@@ -37,24 +48,6 @@ export const adminNav: readonly NavGroup[] = [
       { to: "/admin/codes", name: "注册与兑换码" },
       { to: "/admin/keys", name: "密钥" },
       { to: "/admin/ledger", name: "余额流水" },
-    ],
-  },
-  {
-    name: "渠道",
-    mark: "route",
-    pages: [
-      { to: "/admin/channels", name: "渠道" },
-      { to: "/admin/groups", name: "分组" },
-      { to: "/admin/routing", name: "故障切换" },
-    ],
-  },
-  {
-    name: "模型",
-    mark: "price",
-    pages: [
-      { to: "/admin/models", name: "模型" },
-      { to: "/admin/prices", name: "价格同步" },
-      { to: "/admin/markup", name: "加价" },
     ],
   },
   {
@@ -73,6 +66,7 @@ export const adminNav: readonly NavGroup[] = [
       { to: "/admin/notices", name: "邮箱与通知" },
       { to: "/admin/announcements", name: "公告与说明" },
       { to: "/admin/payments", name: "在线支付" },
+      { to: "/admin/routing", name: "重试" },
     ],
   },
   // Administrators have no spending limit, so there is no balance page here.

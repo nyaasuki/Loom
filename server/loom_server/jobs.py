@@ -9,7 +9,19 @@ from typing import Final
 
 from fastapi import FastAPI
 
-from loom_server import accounts, checks, following, notices, operations, payments, pricing, settings, teams, upstream
+from loom_server import (
+    accounts,
+    checks,
+    following,
+    notices,
+    operations,
+    payments,
+    pricing,
+    settings,
+    tags,
+    teams,
+    upstream,
+)
 
 _log: Final = logging.getLogger("loom")
 _POLL_SECONDS: Final = int(os.getenv("LOOM_JOB_SECONDS", "60"))
@@ -38,6 +50,7 @@ async def _loop(app: FastAPI) -> None:
             await asyncio.sleep(1)
             continue
         await _try("price history", _record_prices)
+        await _try("markup conversion", lambda: _convert_markups(app))
         await _try("model tests", lambda: _check_models(app))
         # A provider with hundreds of new models must not hold up the other jobs.
         _spawn(_try("model updates", lambda: _update_models(app)), "loom-model-updates")
@@ -65,6 +78,12 @@ async def _record_prices() -> None:
     changed: Final = await pricing.record_prices()
     if changed:
         _log.info("Recorded %s model price changes", changed)
+
+
+async def _convert_markups(app: FastAPI) -> None:
+    """Only where no price changes by it. Otherwise an administrator sees what would, and decides."""
+    if await _due("markup-conversion", timedelta(minutes=1)) and await tags.convert(app, only_if_same=True):
+        _log.info("Converted markups by provider into markups by tag")
 
 
 async def _turn_on_price_sync_once() -> None:

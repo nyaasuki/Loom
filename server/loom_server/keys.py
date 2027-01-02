@@ -1,11 +1,10 @@
 """Lets users change their own keys, which LiteLLM leaves to administrators."""
 
 import json
-from collections.abc import Mapping
 from typing import Final
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from loom_server import balance, groups, upstream
 from loom_server.routing import Choice
@@ -61,16 +60,18 @@ async def lift_session_cap(request: Request) -> None:
 
 
 async def set_groups(request: Request, token: str, wanted: Choice | None) -> None:
-    await groups.check_exist(wanted.groups if wanted else ())
+    await groups.check_exist(tuple(wanted.named()) if wanted else ())
     await upstream.update_key(request.app, token, {"metadata": _with_groups(await _stored_metadata(token), wanted)})
 
 
 async def check_open(user_id: str, wanted: Choice, metadata: Row) -> None:
     """Groups the key already has may stay. The router refuses them while the user may not use them."""
-    stored: Final = metadata.get(upstream.KEY_GROUPS)
-    kept: Final = stored.get("groups") if isinstance(stored, Mapping) else None
+    try:
+        kept: Final = Choice.model_validate(metadata.get(upstream.KEY_GROUPS) or {}).named()
+    except ValidationError:
+        kept = frozenset()
     usable: Final = {item["id"] for item in (await groups.offered(user_id))["items"]}
-    if set(wanted.groups) - usable - set(kept or ()):
+    if wanted.named() - usable - kept:
         raise HTTPException(403, "You cannot use some of these groups")
 
 
@@ -82,6 +83,6 @@ async def _stored_metadata(token: str) -> Row:
 
 
 def _with_groups(metadata: Row, wanted: Choice | None) -> Row:
-    """Without a choice, the key uses the groups the administrator marked as automatic."""
+    """Without a choice, the key follows the administrator's order."""
     others: Final = {name: value for name, value in metadata.items() if name != upstream.KEY_GROUPS}
     return others if wanted is None else {**others, upstream.KEY_GROUPS: wanted.model_dump(mode="json")}

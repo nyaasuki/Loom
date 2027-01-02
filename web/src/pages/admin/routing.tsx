@@ -1,13 +1,11 @@
-/** What happens when a model fails: how often it is tried again, and which model answers instead. */
+/** How long and how often a model is tried before the next group or backup model answers. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { SaveBar } from "@/components/save-bar";
-import { Joint } from "@/components/way";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/components/ui/toast";
-import { Glyph } from "@/dots/glyph.tsx";
 import { Stage } from "@/dots/stage.tsx";
 import { actions, queries, type RouterSettings } from "@/lib/data";
 import { count } from "@/lib/format";
@@ -50,20 +48,18 @@ const lasting = (seconds: number) =>
 
 export function Routing() {
   const settings = useQuery(queries.routerSettings());
-  const models = useQuery(queries.models());
-  const error = settings.error ?? models.error;
-  if (settings.data && models.data) {
-    const names = [...new Set(models.data.map((model) => model.name))].sort();
-    return <Rules key={JSON.stringify(draftOf(settings.data))} settings={settings.data} names={names} />;
+  const { error } = settings;
+  if (settings.data) {
+    return <Rules key={JSON.stringify(draftOf(settings.data))} settings={settings.data} />;
   }
   return (
-    <Page title="故障切换。" lead="正在读取。">
+    <Page title="重试。" lead="正在读取。">
       {error ? <LoadError error={error} /> : <Loading />}
     </Page>
   );
 }
 
-function Rules({ settings, names }: { settings: RouterSettings; names: readonly string[] }) {
+function Rules({ settings }: { settings: RouterSettings }) {
   const client = useQueryClient();
   const toast = useToast();
   const saved = draftOf(settings);
@@ -126,7 +122,7 @@ function Rules({ settings, names }: { settings: RouterSettings; names: readonly 
         flight={{ ms: 450, spread: 60 }}
         className="h-[clamp(260px,38vh,380px)]"
       />
-      <div className="grid items-start gap-5 lg:grid-cols-2">
+      <div className="max-w-[720px]">
         <Panel title="重试规则">
           {numbers.map(([name, label, hint, low, high, step, most, unit]) => (
             <div key={name} className="border-t py-3">
@@ -182,7 +178,6 @@ function Rules({ settings, names }: { settings: RouterSettings; names: readonly 
             />
           </div>
         </Panel>
-        <Backups rules={rules} names={names} />
       </div>
       {changed.length > 0 ? (
         <SaveBar
@@ -194,87 +189,5 @@ function Rules({ settings, names }: { settings: RouterSettings; names: readonly 
         />
       ) : null}
     </Page>
-  );
-}
-
-const MOST_BACKUPS = 5;
-
-function Backups({ rules, names }: { rules: ReadonlyMap<string, readonly string[]>; names: readonly string[] }) {
-  const client = useQueryClient();
-  const toast = useToast();
-  const [started, setStarted] = useState<readonly string[]>([]);
-  const save = useMutation({
-    mutationFn: ({ model, backups }: { model: string; backups: readonly string[] }) =>
-      backups.length > 0 ? actions.saveFallback(model, [...backups]) : actions.deleteFallback(model),
-    onSuccess: (_, { model, backups }) =>
-      toast(backups.length > 0 ? `${model} 的备用模型已保存` : `${model} 不再有备用模型`),
-    onError: (error) => toast(`没有保存：${error.message}`),
-    onSettled: () => client.invalidateQueries({ queryKey: ["router-settings"] }),
-  });
-  const shown = [...new Set([...rules.keys(), ...started])];
-  const rest = names.filter((name) => !shown.includes(name));
-  const gone = (name: string) => name !== "*" && !names.includes(name);
-  return (
-    <Panel title="备用模型">
-      <p className="text-muted-foreground -mt-2 mb-4">
-        所有分组失败后按顺序切换，按实际回答的模型扣费。备用模型不受用户的模型权限限制。
-      </p>
-      <ul>
-        {shown.map((model) => {
-          const backups =
-            save.isPending && save.variables.model === model ? save.variables.backups : rules.get(model) ?? [];
-          const left = names.filter((name) => name !== model && !backups.includes(name));
-          return (
-            <li key={model} aria-label={model} className="border-t py-3.5">
-              <b className="block font-semibold">
-                {model === "*" ? "其他所有模型" : model}
-                {gone(model) ? <span className="text-destructive ml-2 text-sm font-medium">已经不存在</span> : null}
-              </b>
-              <span className="mt-2 flex flex-wrap items-center gap-y-2">
-                {backups.map((name) => (
-                  <span key={name} className="inline-flex items-center">
-                    <button
-                      type="button"
-                      aria-label={`去掉 ${name}`}
-                      disabled={save.isPending}
-                      className="bg-card hover:text-destructive ease-spring group inline-flex min-h-10 animate-[rise_300ms_var(--ease-out)] items-center gap-2.5 rounded-full pr-3.5 pl-4 transition-[color,scale] duration-300 active:scale-95"
-                      onClick={() => save.mutate({ model, backups: backups.filter((other) => other !== name) })}
-                    >
-                      <span className={gone(name) ? "text-destructive line-through" : undefined}>{name}</span>
-                      <Glyph mark="cross" size={11} />
-                    </button>
-                    <Joint />
-                  </span>
-                ))}
-                {backups.length < MOST_BACKUPS && left.length > 0 ? (
-                  <Select
-                    label={`给 ${model} 加备用模型`}
-                    className="min-h-10 w-auto min-w-36"
-                    placeholder={backups.length > 0 ? "再加一个" : "选备用模型"}
-                    value=""
-                    disabled={save.isPending}
-                    options={left.map((name) => ({ value: name, text: name }))}
-                    onChange={(name) => save.mutate({ model, backups: [...backups, name] })}
-                  />
-                ) : null}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
-        <span>{names.length < 2 ? "至少需要两个模型。" : "添加备用"}</span>
-        {names.length >= 2 && rest.length > 0 ? (
-          <Select
-            label="给哪个模型加备用"
-            className="min-h-11 max-w-60"
-            placeholder="选择模型"
-            value=""
-            options={rest.map((name) => ({ value: name, text: name }))}
-            onChange={(name) => setStarted((before) => [...before, name])}
-          />
-        ) : null}
-      </div>
-    </Panel>
   );
 }

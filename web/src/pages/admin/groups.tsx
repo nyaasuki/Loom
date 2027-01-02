@@ -2,23 +2,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useSortable } from "@/components/sortable.ts";
-import { SureButton } from "@/components/sure-button";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { Glyph } from "@/dots/glyph.tsx";
 import { Stage } from "@/dots/stage.tsx";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Channel, type Group, queries, type Tag } from "@/lib/data";
 import { count } from "@/lib/format";
-import { covers, words } from "@/lib/groups.ts";
+import { tagName } from "@/lib/groups.ts";
 import { shadowOf, workingChannels, workingModels } from "@/lib/serving.ts";
 import { groupMap } from "@/pictures/map.tsx";
-import { Badge, Page, Panel } from "@/ui/basics";
+import { Badge, Page } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
 import { Loading, LoadError } from "@/ui/table";
-import { ratioText, Tags } from "../group-parts";
+import { ratioText, TagMark, Tags } from "../group-parts";
 import { GroupSheet } from "./group-sheet";
 
 const MOST_GROUPS = 9;
@@ -41,7 +38,7 @@ export function Groups() {
     : groups.length === 0
       ? "渠道需加入分组后才对用户可用。"
       : closed
-        ? `${count(closed)} 个不允许用户选择。`
+        ? `${count(closed)} 个仅指定用户可用。`
         : undefined;
   return (
     <Page title={title} lead={lead} actions={<Button onClick={() => setOpen({})}>新建分组</Button>}>
@@ -57,10 +54,7 @@ export function Groups() {
         />
       ) : null}
       {groups && groups.length > 0 ? <Rows groups={groups} channels={channels} onOpen={setOpen} /> : null}
-      {tags.length > 0 ? <TagPanel tags={tags} /> : null}
-      {open ? (
-        <GroupSheet group={open.group} channels={channels ?? []} tags={tags} onClose={() => setOpen(null)} />
-      ) : null}
+      {open ? <GroupSheet group={open.group} channels={channels ?? []} onClose={() => setOpen(null)} /> : null}
     </Page>
   );
 }
@@ -72,7 +66,15 @@ function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly 
     .filter((channel) => shown.some((group) => group.channels.includes(channel.id)))
     .slice(0, MOST_CHANNELS);
   return groupMap(
-    used.map(({ name }) => ({ name, label: <Badge>{name}</Badge> })),
+    used.map(({ name }) => ({
+      name,
+      label: (
+        <span className="text-foreground inline-flex items-center gap-2 font-semibold">
+          {name ? <TagMark name={name} /> : null}
+          <span className={name ? "max-md:sr-only" : undefined}>{tagName(name)}</span>
+        </span>
+      ),
+    })),
     shown.map((group) => ({
       ...group,
       open: group.selectable,
@@ -84,7 +86,7 @@ function map(groups: readonly Group[], tags: readonly Tag[], channels: readonly 
         </span>
       ),
       tip: `${group.name}，${ratioText(group.ratio)}，${
-        !group.enabled ? "已停用" : group.selectable ? "用户可以选" : "用户看不到"
+        !group.enabled ? "已停用" : group.selectable ? "所有用户可用" : "仅指定用户可用"
       }`,
     })),
     behind.map((channel) => ({
@@ -121,11 +123,6 @@ function Rows({
     onError: fail,
     onSettled: () => client.invalidateQueries({ queryKey: ["groups"] }),
   });
-  const save = useMutation({
-    mutationFn: (group: Group) => actions.updateGroup(group),
-    onError: fail,
-    onSettled: () => client.invalidateQueries(),
-  });
   const { list, order, handle } = useSortable(
     groups.map((group) => group.id),
     saveOrder.mutateAsync,
@@ -134,32 +131,19 @@ function Rows({
   return (
     <section aria-label="分组的顺序">
       {groups.length > 1 ? (
-        <p className="text-muted-foreground mb-4 max-w-[64ch]">未指定分组的密钥，按此顺序使用“参与自动”的分组。</p>
+        <p className="text-muted-foreground mb-4 max-w-[64ch]">推荐顺序。用户没有自己排时，按此顺序调用。</p>
       ) : null}
       <ul ref={list}>
-        {sorted.map((stored, index) => {
-          const group = save.isPending && save.variables.id === stored.id ? save.variables : stored;
+        {sorted.map((group, index) => {
           const names = group.channels.map((id) => {
             const channel = channels?.find((other) => other.id === id);
             if (!channel) return channels ? "未知渠道" : "";
-            return `${channel.name}${!channel.enabled ? "（已停用）" : workingModels(channel).length === 0 ? "（没有模型）" : ""}`;
+            const fault = !channel.enabled ? "已停用" : workingModels(channel).length === 0 ? "没有模型" : null;
+            return fault ? `${channel.name}（${fault}）` : channel.name;
           });
-          const working = channels ? workingChannels(group, channels) : null;
-          const offered = new Set(working?.flatMap((channel) => workingModels(channel).map((model) => model.name)))
-            .size;
-          const shadow = channels ? shadowOf(stored, groups, channels) : null;
+          const empty = group.enabled && names.length > 0 && channels && workingChannels(group, channels).length === 0;
+          const shadow = channels ? shadowOf(group, groups, channels) : null;
           const done = work?.find((item) => item.group === group.id);
-          const flip = (name: "selectable" | "automatic", text: string) => (
-            <label className="flex items-center gap-2.5 text-sm">
-              <Switch
-                checked={group[name]}
-                disabled={save.isPending}
-                aria-label={`${text}：${group.name}`}
-                onCheckedChange={(on) => save.mutate({ ...stored, [name]: on })}
-              />
-              {text}
-            </label>
-          );
           return (
             <li
               key={group.id}
@@ -188,40 +172,34 @@ function Rows({
               <b className="text-brand text-[19px] font-semibold max-lg:text-right">{ratioText(group.ratio)}</b>
               <div className="min-w-0 max-lg:col-span-3">
                 <span className="flex flex-wrap items-center gap-1.5">
-                  {group.enabled ? null : <Badge tone="bad">已停用</Badge>}
-                  {group.enabled && working?.length === 0 && names.length > 0 ? (
-                    <Badge tone="bad">没有可用模型</Badge>
-                  ) : null}
+                  {empty ? <Badge tone="bad">没有可用模型</Badge> : null}
                   {done?.down ? <Badge tone="bad">现在连不上</Badge> : null}
-                  <Tags tags={group.tags} />
+                  <Tags tags={group.tags} named />
                 </span>
                 <span className={cn("block truncate text-sm", names.length > 0 && "text-muted-foreground")}>
                   {names.length > 0 ? names.join("，") : <Badge tone="warn">还没有渠道</Badge>}
                 </span>
                 {shadow ? (
-                  <span className="text-destructive block text-sm">可用渠道均在 {shadow.name} 中，不能互为备用</span>
+                  <span className="text-destructive block text-sm">可用渠道均在 {shadow.name} 中，不能作备用</span>
                 ) : null}
-                {offered > 0 || done ? (
-                  <span className="text-muted-foreground block text-sm">
-                    {[
-                      offered > 0 ? `${count(offered)} 个模型` : null,
-                      done ? `近 7 天回答 ${count(done.answered)} 次` : null,
-                    ]
-                      .filter(Boolean)
-                      .join("，")}
-                  </span>
+                {done ? (
+                  <span className="text-muted-foreground block text-sm">近 7 天回答 {count(done.answered)} 次</span>
                 ) : null}
               </div>
-              <div className="flex gap-x-5 gap-y-2 max-lg:col-span-2 lg:flex-col">
-                {flip("selectable", "允许用户选")}
-                {flip("automatic", "参与自动")}
-              </div>
+              <span className="text-muted-foreground text-sm max-lg:col-span-2">
+                {!group.enabled
+                  ? "已停用"
+                  : group.selectable
+                    ? "所有用户"
+                    : `指定用户 ${count(group.members.length)} 人`}
+                {group.enabled && !group.automatic ? <span className="block">需手动添加</span> : null}
+              </span>
               <Button
                 size="sm"
                 variant="secondary"
                 aria-label={`设置 ${group.name}`}
                 className="max-lg:col-start-3 max-lg:justify-self-end"
-                onClick={() => onOpen({ group: stored })}
+                onClick={() => onOpen({ group })}
               >
                 设置
               </Button>
@@ -230,83 +208,5 @@ function Rows({
         })}
       </ul>
     </section>
-  );
-}
-
-function TagPanel({ tags }: { tags: readonly Tag[] }) {
-  const models = useQuery(queries.models()).data;
-  const names = useMemo(() => [...new Set(models?.map((model) => model.name))].sort(), [models]);
-  return (
-    <Panel title="标签匹配规则">
-      <p className="text-muted-foreground -mt-2 mb-3 max-w-[64ch]">
-        按模型名称中的关键词匹配，多个用逗号分隔，不区分大小写。
-      </p>
-      <ul>
-        {tags.map((tag) => (
-          <TagRow key={`${tag.name}:${tag.keywords.join()}`} tag={tag} names={names} />
-        ))}
-      </ul>
-    </Panel>
-  );
-}
-
-function TagRow({ tag, names }: { tag: Tag; names: readonly string[] }) {
-  const client = useQueryClient();
-  const toast = useToast();
-  const stored = tag.keywords.join("，");
-  const [text, setText] = useState(stored);
-  const typed = words(text);
-  const hits = names.filter((name) => covers(typed, name));
-  const save = useMutation({
-    mutationFn: () => actions.saveTag({ name: tag.name, keywords: typed }),
-    onSuccess: async () => {
-      toast(`标签 ${tag.name} 已保存`);
-      await client.invalidateQueries();
-    },
-    onError: (error) => toast(`没有保存：${error.message}`),
-  });
-  const changed = typed.join() !== tag.keywords.join();
-  return (
-    <li>
-      <form
-        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 border-t py-3 lg:grid-cols-[110px_minmax(0,300px)_minmax(0,1fr)_auto]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (changed && typed.length > 0) save.mutate();
-        }}
-      >
-        <span>
-          <Badge>{tag.name}</Badge>
-        </span>
-        <span className="max-lg:col-span-2 max-lg:row-start-2">
-          <Input
-            aria-label={`${tag.name} 的关键词`}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            aria-invalid={typed.length === 0}
-          />
-        </span>
-        <span className="text-muted-foreground min-w-0 truncate text-sm max-lg:col-span-2" title={hits.join("，")}>
-          {typed.length === 0 ? "至少填一个词" : hits.length > 0 ? hits.join("，") : "没有匹配的模型"}
-        </span>
-        <span className="flex justify-end max-lg:col-start-2 max-lg:row-start-1">
-          {changed ? (
-            <Button type="submit" size="sm" busy={save.isPending} disabled={typed.length === 0}>
-              保存
-            </Button>
-          ) : (
-            <SureButton
-              label={`删除标签 ${tag.name}`}
-              sure="确认删除"
-              onSure={async () => {
-                await actions.deleteTag(tag.name);
-                await client.invalidateQueries();
-                toast(`标签 ${tag.name} 已删除`);
-              }}
-            />
-          )}
-        </span>
-      </form>
-    </li>
   );
 }

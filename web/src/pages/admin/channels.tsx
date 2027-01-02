@@ -12,29 +12,35 @@ import { cn } from "@/lib/cn.ts";
 import { actions, type Channel, type Group, queries, type Request } from "@/lib/data";
 import { count, spaced } from "@/lib/format";
 import { useLive } from "@/lib/live.ts";
-import { inTurn, workingModels } from "@/lib/serving.ts";
+import { faultOf, inTurn } from "@/lib/serving.ts";
 import { Hops, network, type Post } from "@/pictures/network.tsx";
 import { Badge, Page } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
 import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
 import { Loading, LoadError } from "@/ui/table";
 import { ChannelSheet } from "./channel-sheet";
-import { sourceText } from "./providers.ts";
+import { Tags } from "../group-parts";
+import { tagsOf } from "./group-sheet.tsx";
+import { linkText } from "./providers.ts";
 
 const EVERY = "";
 const MOST = 10;
-const inOrder = (a: Channel, b: Channel) => a.rules.priority - b.rules.priority || b.rules.weight - a.rules.weight;
+type Turn = ReturnType<typeof inTurn>[number];
 
 export function Channels() {
   const [open, setOpen] = useState<{ id: string | null; tab?: "models" } | null>(null);
   const { data, error } = useQuery(queries.channels());
   const groups = useQuery(queries.groups()).data?.items;
-  const channels = useMemo(() => data?.toSorted(inOrder), [data]);
+  // In the order in which requests reach them, and then those that no request reaches.
+  const channels = useMemo(
+    () => data && [...new Set([...inTurn(data, groups ?? []).map(({ channel }) => channel), ...data])],
+    [data, groups],
+  );
   const chosen = open?.id ? data?.find((channel) => channel.id === open.id) : undefined;
   return (
     <>
       {channels && channels.length > 0 ? (
-        <Network channels={channels} groups={groups} onAdd={() => setOpen({ id: null })} />
+        <Network channels={channels} groups={groups ?? []} onAdd={() => setOpen({ id: null })} />
       ) : (
         <Page
           title={data ? "还没有渠道。" : "渠道。"}
@@ -50,19 +56,13 @@ export function Channels() {
             key={channel.id}
             channel={channel}
             index={index}
-            groups={groups?.filter((group) => group.channels.includes(channel.id))}
+            groups={groups}
             onOpen={(tab) => setOpen({ id: channel.id, tab })}
           />
         ))}
       </ul>
       {open && (open.id === null || chosen) ? (
-        <ChannelSheet
-          key={open.id ?? "new"}
-          channel={chosen}
-          start={open.tab}
-          onMade={(id) => setOpen({ id, tab: "models" })}
-          onClose={() => setOpen(null)}
-        />
+        <ChannelSheet key={open.id ?? "new"} channel={chosen} start={open.tab} onClose={() => setOpen(null)} />
       ) : null}
     </>
   );
@@ -77,8 +77,6 @@ function failing(latest: readonly Request[] | null): ReadonlySet<string> {
         seen.set(step.channel, [...(seen.get(step.channel) ?? []), step.result === "failed"]);
   return new Set([...seen].filter(([, bad]) => bad.length >= 3 && bad.slice(0, 3).every(Boolean)).map(([id]) => id));
 }
-
-type Turn = ReturnType<typeof inTurn>[number];
 
 /** The order in which one request would try the channels, drawn by weight among equals. */
 function rehearse(turns: readonly Turn[], broken: ReadonlySet<string>, turn: number) {
@@ -101,7 +99,7 @@ function Network({
   onAdd,
 }: {
   channels: readonly Channel[];
-  groups: readonly Group[] | undefined;
+  groups: readonly Group[];
   onAdd: () => void;
 }) {
   const [model, setModel] = useState(EVERY);
@@ -113,12 +111,14 @@ function Network({
   const names = [
     ...new Set(channels.flatMap((channel) => channel.models.filter((item) => !item.blocked).map((item) => item.name))),
   ].sort();
-  const serving = useMemo(() => {
-    if (model === EVERY) return channels;
-    const able = channels.filter((channel) => channel.models.some((item) => item.name === model && !item.blocked));
-    return [...new Set([...inTurn(able, groups ?? []).map(({ channel }) => channel), ...able])];
-  }, [channels, groups, model]);
-  const turns = useMemo(() => inTurn(serving, groups ?? []), [serving, groups]);
+  const serving = useMemo(
+    () =>
+      channels.filter(
+        (channel) => model === EVERY || channel.models.some((item) => item.name === model && !item.blocked),
+      ),
+    [channels, model],
+  );
+  const turns = useMemo(() => inTurn(serving, groups), [serving, groups]);
   const shown = serving.slice(0, MOST);
   const trying = supposed.size > 0;
   const latest = useLive("all", 60, (request) => {
@@ -138,25 +138,22 @@ function Network({
   const draw = useMemo(
     () => {
       const posts = shown.map((channel): Post => {
-        const step = turns.find((turn) => turn.channel === channel)?.step;
-        const idle = !channel.enabled || workingModels(channel).length === 0 || (groups && step === undefined);
-        const state = idle ? "off" : down.has(channel.id) ? "down" : "up";
-        const tier = turns.filter((turn) => turn.step === step && turn.channel.enabled).map((turn) => turn.channel);
+        const step = turns.find((other) => other.channel === channel)?.step;
+        const fault = !channel.enabled
+          ? "已停用"
+          : faultOf(channel, groups) ?? (step === undefined ? "需手动添加" : null);
+        const state = fault ? "off" : down.has(channel.id) ? "down" : "up";
+        const tier = turns
+          .filter((other) => other.step === step && other.channel.enabled)
+          .map((other) => other.channel);
         const share = channel.rules.weight / tier.reduce((sum, other) => sum + other.rules.weight, 0);
-        const order = `优先级 ${channel.rules.priority}${
-          model !== EVERY && tier.length > 1 ? `，分到 ${Math.round(share * 100)}%` : ""
-        }`;
+        const order =
+          model !== EVERY && tier.length > 1
+            ? `分到 ${Math.round(share * 100)}%`
+            : `${count(channel.models.length)} 个模型`;
         const note =
           state === "off" ? (
-            !channel.enabled ? (
-              "已停用"
-            ) : workingModels(channel).length === 0 ? (
-              "没有可用模型"
-            ) : groups?.some((group) => group.enabled && group.channels.includes(channel.id)) ? (
-              "不参与自动"
-            ) : (
-              "没有可用分组"
-            )
+            fault
           ) : state === "down" ? (
             <i className="text-destructive not-italic">{trying ? "假设坏了" : "最近 3 次都失败"}</i>
           ) : (
@@ -238,7 +235,7 @@ function tell(
   if (bad.length === 0)
     return {
       title: `${what ? `${what}请求有` : ""}${count(on.length)} 个渠道${what ? "可用" : "已启用"}。`,
-      lead: "按分组顺序和优先级调用。",
+      lead: "按分组和分组内的顺序调用，失败自动切换。",
     };
   const names = bad.map((channel) => channel.name).join("、");
   const start = trying ? `模拟${spaced(names)}故障。` : `${names} 连接异常。`;
@@ -269,19 +266,9 @@ function ChannelRow({
     onSettled: () => client.invalidateQueries(),
   });
   const enabled = toggle.isPending ? toggle.variables : channel.enabled;
-  const { priority, weight, rpm, timeout } = channel.rules;
-  const fault =
-    !groups || !enabled
-      ? null
-      : groups.length === 0
-        ? "没有加入分组"
-        : groups.every((group) => !group.enabled)
-          ? "分组均已停用"
-          : channel.models.length === 0
-            ? "没有模型"
-            : channel.models.every((model) => model.blocked)
-              ? "模型均已停用"
-              : null;
+  const { rpm } = channel.rules;
+  const fault = groups && enabled ? faultOf(channel, groups) : null;
+  const inside = groups?.filter((group) => group.channels.includes(channel.id)).map((group) => group.name) ?? [];
   return (
     <li
       aria-label={channel.name}
@@ -291,28 +278,24 @@ function ChannelRow({
       <Icon icon={channel.icon} name={channel.name} size="lg" className={cn(!enabled && "opacity-45")} />
       <div className={cn("min-w-0 transition-opacity", !enabled && "opacity-45")}>
         <b className="block truncate font-semibold">{channel.name}</b>
-        <span className="text-muted-foreground block truncate text-sm">
-          {sourceText(channel.provider, channel.address)}
-        </span>
+        <span className="text-muted-foreground block truncate text-sm">{linkText(channel)}</span>
       </div>
       <div className={cn("min-w-0 transition-opacity max-lg:hidden", !enabled && "opacity-45")}>
-        优先级 {priority}，权重 {weight}
-        <span className="text-muted-foreground block truncate text-sm">
-          {rpm === null ? "不限速" : `每分钟 ${count(rpm)} 次`}，{timeout === null ? "默认超时" : `${timeout} 秒超时`}
-        </span>
+        <Tags tags={tagsOf([channel], [channel.id])} named />
+        {rpm === null ? null : (
+          <span className="text-muted-foreground block truncate text-sm">每分钟 {count(rpm)} 次</span>
+        )}
       </div>
       <div className="min-w-0 max-lg:col-span-3 max-lg:row-start-2">
         {fault ? (
           <>
             <Badge tone="bad">{fault}</Badge>
-            <span className="text-muted-foreground block truncate text-sm">
-              {groups?.map((group) => group.name).join("，") || "用户无法使用"}
-            </span>
+            <span className="text-muted-foreground block truncate text-sm">{inside.join("，") || "用户无法调用"}</span>
           </>
         ) : (
           <>
             <span className="text-muted-foreground block text-sm">所在分组</span>
-            <span className="block truncate">{groups?.map((group) => group.name).join("，")}</span>
+            <span className="block truncate">{inside.join("，") || "无"}</span>
           </>
         )}
       </div>

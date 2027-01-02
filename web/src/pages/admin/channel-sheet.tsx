@@ -1,41 +1,25 @@
-/** Making a channel, and everything that can be changed about one. */
+/** Everything that can be changed about a channel. */
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useState } from "react";
 import { SureButton } from "@/components/sure-button";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { Select } from "@/components/ui/select";
-import { type Art, Danger, Sheet } from "@/components/ui/sheet";
+import { Danger, Sheet } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
-import type { Outline } from "@/dots/halftone.ts";
-import type { Dot } from "@/dots/pool.ts";
+import { Glyph } from "@/dots/glyph.tsx";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Channel } from "@/lib/data";
 import { count } from "@/lib/format";
 import { modelLines } from "@/lib/models.ts";
-import { Field, TextField } from "@/ui/basics";
+import { TextField } from "@/ui/basics";
 import { SheetForm } from "@/ui/dialog";
 import { IconField } from "@/ui/icon";
-import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
 import { asLimit, limitText } from "../pickers";
-import { PlainPulse, probeText, useProbes } from "./model-parts";
+import { ModelLines, PlainPulse, probeText, useProbes } from "./model-parts";
 import { Upstream } from "./channel-upstream";
-import { iconOf, OTHER, providerOptions, RELAY, sourceText } from "./providers.ts";
-
-/** An icon as large as the top of the sheet allows. */
-export function useIconArt(icon: string, name: string): Art {
-  const items = useMemo(() => [{ icon, name: name || " " }], [icon, name]);
-  const version = useIconDots(items);
-  return useCallback(
-    (area) => iconAt(iconDots(items[0]!), area.x + area.w / 2, area.y + area.h / 2, area.h),
-    // version changes once the icon has loaded.
-    [items, version],
-  );
-}
-
-export const iconAt = (outline: Outline, x: number, y: number, size: number): Dot[] =>
-  outline.map(([dx, dy, r]) => ({ x: x + dx * size, y: y + dy * size, r: r * size, c: "ink", s: dx + 0.5 }));
+import { useIconArt } from "./icon-art.ts";
+import { NewChannel } from "./channel-new.tsx";
+import { linkText } from "./providers.ts";
 
 const tabs = [
   ["rules", "设置"],
@@ -45,31 +29,24 @@ const tabs = [
 export function ChannelSheet({
   channel,
   start = "rules",
-  onMade,
   onClose,
 }: {
   channel: Channel | undefined;
   start?: "rules" | "models";
-  onMade: (id: string) => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<(typeof tabs)[number][0]>(start);
   const [name, setName] = useState(channel?.name ?? "");
-  const [icon, setIcon] = useState(channel?.icon ?? iconOf("openai"));
+  const [icon, setIcon] = useState(channel?.icon ?? "");
   const art = useIconArt(icon, name);
+  if (!channel) return <NewChannel onClose={onClose} />;
   return (
-    <Sheet
-      title={channel ? channel.name : "添加渠道"}
-      lead={channel ? sourceText(channel.provider, channel.address) : undefined}
-      art={art}
-      artHeight={104}
-      onClose={onClose}
-    >
-      {channel ? <Segmented label="设置内容" value={tab} options={tabs} onChange={setTab} className="mb-5" /> : null}
-      {channel && tab === "models" ? (
+    <Sheet title={channel.name} lead={linkText(channel)} art={art} artHeight={104} onClose={onClose}>
+      <Segmented label="设置内容" value={tab} options={tabs} onChange={setTab} className="mb-5" />
+      {tab === "models" ? (
         <Models channel={channel} />
       ) : (
-        <Rules channel={channel} name={name} icon={icon} onName={setName} onIcon={setIcon} onMade={onMade} />
+        <Rules channel={channel} name={name} icon={icon} onName={setName} onIcon={setIcon} />
       )}
     </Sheet>
   );
@@ -88,101 +65,56 @@ function Rules({
   icon,
   onName,
   onIcon,
-  onMade,
 }: {
-  channel: Channel | undefined;
+  channel: Channel;
   name: string;
   icon: string;
   onName: (name: string) => void;
   onIcon: (icon: string) => void;
-  onMade: (id: string) => void;
 }) {
   const client = useQueryClient();
   const toast = useToast();
-  const [provider, setProvider] = useState("openai");
-  const [code, setCode] = useState("");
-  const [touched, setTouched] = useState(channel !== undefined);
   const [key, setKey] = useState("");
-  const [address, setAddress] = useState(channel?.address ?? "");
-  const [priority, setPriority] = useState(String(channel?.rules.priority ?? 1));
-  const [weight, setWeight] = useState(String(channel?.rules.weight ?? 100));
+  const [address, setAddress] = useState(channel.address ?? "");
+  const [weight, setWeight] = useState(String(channel.rules.weight));
   const [caps, setCaps] = useState(() => ({
-    rpm: limitText(channel?.rules.rpm ?? null),
-    tpm: limitText(channel?.rules.tpm ?? null),
-    timeout: limitText(channel?.rules.timeout ?? null),
-    cooldown: limitText(channel?.rules.cooldown ?? null),
+    rpm: limitText(channel.rules.rpm),
+    tpm: limitText(channel.rules.tpm),
+    timeout: limitText(channel.rules.timeout),
+    cooldown: limitText(channel.rules.cooldown),
   }));
-  const relay = !channel && provider === RELAY;
-  const save = async () => {
-    const form = {
-      name: name.trim(),
-      icon: icon.trim(),
-      ...(key ? { key } : {}),
-      ...(address.trim() ? { address: address.trim() } : {}),
-      rules: {
-        priority: Number(priority),
-        weight: Number(weight),
-        rpm: asLimit(caps.rpm),
-        tpm: asLimit(caps.tpm),
-        timeout: asLimit(caps.timeout),
-        cooldown: asLimit(caps.cooldown),
-      },
-    };
-    if (channel) return actions.updateChannel(channel.id, form);
-    const made = await actions.createChannel({
-      ...form,
-      provider: provider === RELAY ? "openai" : provider === OTHER ? code.trim() : provider,
-    });
-    await client.invalidateQueries();
-    onMade(made.id);
-  };
   return (
     <SheetForm
-      submit={channel ? "保存" : "添加渠道"}
-      done={channel ? "渠道已保存" : "渠道已添加"}
-      keepOpen={!channel}
-      onSubmit={save}
+      submit="保存"
+      done="渠道已保存"
+      onSubmit={() =>
+        actions.updateChannel(channel.id, {
+          name: name.trim(),
+          icon: icon.trim(),
+          ...(key ? { key } : {}),
+          ...(address.trim() ? { address: address.trim() } : {}),
+          rules: {
+            weight: Number(weight),
+            rpm: asLimit(caps.rpm),
+            tpm: asLimit(caps.tpm),
+            timeout: asLimit(caps.timeout),
+            cooldown: asLimit(caps.cooldown),
+          },
+        })
+      }
       after={
-        channel ? (
-          <Danger
-            text="删除渠道"
-            action="删除渠道"
-            question={`${count(channel.models.length)} 个模型和供应商密钥将一并删除，不可恢复。`}
-            onConfirm={async () => {
-              await actions.deleteChannel(channel.id);
-              await client.invalidateQueries();
-              toast("渠道已删除");
-            }}
-          />
-        ) : null
+        <Danger
+          text="删除渠道"
+          action="删除渠道"
+          question={`${count(channel.models.length)} 个模型和供应商密钥将一并删除，不可恢复。`}
+          onConfirm={async () => {
+            await actions.deleteChannel(channel.id);
+            await client.invalidateQueries();
+            toast("渠道已删除");
+          }}
+        />
       }
     >
-      {channel ? null : (
-        <>
-          <Field label="供应商" hint="添加后不可更改。">
-            {(id) => (
-              <Select
-                id={id}
-                value={provider}
-                options={providerOptions}
-                onChange={(next) => {
-                  setProvider(next);
-                  if (!touched) onIcon(iconOf(next));
-                }}
-              />
-            )}
-          </Field>
-          {provider === OTHER ? (
-            <TextField
-              label="供应商代号"
-              hint="LiteLLM 供应商代号，例如 perplexity。"
-              required
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-            />
-          ) : null}
-        </>
-      )}
       <TextField
         label="名称（仅管理员可见）"
         placeholder="例如：官方直连"
@@ -191,67 +123,52 @@ function Rules({
         value={name}
         onChange={(event) => onName(event.target.value)}
       />
-      <IconField
-        value={icon}
-        name={name || "渠道"}
-        onChange={(next) => {
-          setTouched(true);
-          onIcon(next);
-        }}
-      />
+      <IconField value={icon} name={name || "渠道"} onChange={onIcon} />
       <TextField
-        label={relay ? "接口地址" : "接口地址（可选）"}
-        hint={relay ? "通常以 /v1 结尾。" : "仅自建或中转服务需要。"}
+        label="接口地址"
         type="url"
-        required={relay}
         placeholder="https://"
         value={address}
         onChange={(event) => setAddress(event.target.value)}
       />
       <TextField
         label="供应商密钥"
-        hint={channel?.key_hint ? undefined : "加密保存，不再显示。"}
-        placeholder={channel?.key_hint ? "已保存，留空则不修改" : "sk-…"}
+        placeholder={channel.key_hint ? "已保存，留空则不修改" : "sk-…"}
         type="password"
         autoComplete="off"
-        required={!channel && !address.trim()}
         value={key}
         onChange={(event) => setKey(event.target.value)}
       />
-      <div className="grid grid-cols-2 gap-4">
-        <TextField
-          label="优先级"
-          hint="同一分组内，数字小的优先"
-          type="number"
-          min="1"
-          max="100"
-          required
-          value={priority}
-          onChange={(event) => setPriority(event.target.value)}
-        />
-        <TextField
-          label="权重"
-          hint="同优先级按权重分配"
-          type="number"
-          min="1"
-          max="1000"
-          nudge={10}
-          required
-          value={weight}
-          onChange={(event) => setWeight(event.target.value)}
-        />
-        {limits.map(([rule, label, min]) => (
+      <details className="group/more border-t pt-3">
+        <summary className="text-muted-foreground flex min-h-11 cursor-pointer list-none items-center justify-between">
+          限速与分流
+          <Glyph mark="chevron" size={14} className="transition-transform group-open/more:rotate-180" />
+        </summary>
+        <div className="mt-2 grid grid-cols-2 gap-4">
           <TextField
-            key={rule}
-            label={label}
+            label="权重"
+            hint="分组内多个渠道分摊请求时使用"
             type="number"
-            min={min}
-            placeholder={rule === "rpm" || rule === "tpm" ? "不限" : "默认"}
-            value={caps[rule]}
-            onChange={(event) => setCaps({ ...caps, [rule]: event.target.value })}
+            min="1"
+            max="1000"
+            nudge={10}
+            required
+            value={weight}
+            onChange={(event) => setWeight(event.target.value)}
           />
-        ))}
-      </div>
+          {limits.map(([rule, label, min]) => (
+            <TextField
+              key={rule}
+              label={label}
+              type="number"
+              min={min}
+              placeholder={rule === "rpm" || rule === "tpm" ? "不限" : "默认"}
+              value={caps[rule]}
+              onChange={(event) => setCaps({ ...caps, [rule]: event.target.value })}
+            />
+          ))}
+        </div>
+      </details>
     </SheetForm>
   );
 }
@@ -306,8 +223,10 @@ function Models({ channel }: { channel: Channel }) {
                     <span className="min-w-0 flex-1">
                       <b className="block truncate font-semibold">{model.name}</b>
                       <span className="text-muted-foreground block truncate text-sm">{model.target}</span>
-                      {model.blocked ? (
-                        <span className="text-destructive block text-sm">{pausedText(model.paused)}</span>
+                      {model.blocked || !channel.enabled ? (
+                        <span className="text-destructive block text-sm">
+                          {model.blocked ? pausedText(model.paused) : "渠道已停用"}
+                        </span>
                       ) : null}
                     </span>
                     <Button
@@ -351,18 +270,7 @@ function Models({ channel }: { channel: Channel }) {
       ) : (
         <p className="text-muted-foreground border-t pt-4">还没有模型。</p>
       )}
-      <Field label="手动添加（每行一个）" hint="名称不同时写成“名称 = 供应商模型”。同名模型可跨渠道切换。">
-        {(id) => (
-          <Textarea
-            id={id}
-            rows={4}
-            spellCheck={false}
-            placeholder={"gpt-4o\nclaude-sonnet = claude-sonnet-4-5"}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-        )}
-      </Field>
+      <ModelLines value={text} onChange={setText} />
     </SheetForm>
   );
 }

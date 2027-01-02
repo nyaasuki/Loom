@@ -1,5 +1,6 @@
-"""Groups: what users choose for a key. Each has channels behind it, a price ratio and tags."""
+"""Groups: what users choose for a key. Each is a set of channels at one price ratio."""
 
+import itertools
 import json
 import uuid
 from collections.abc import Sequence
@@ -15,36 +16,37 @@ from loom_server.upstream import Row
 GroupId = Annotated[str, Path(pattern=r"^group-[0-9a-f]{12}$")]
 Name = Annotated[str, Field(min_length=1, max_length=60)]
 
+# $12 names the users who may use the group although it is closed. Users barred by name stay barred.
 _SAVE: Final = """
-WITH added_tags AS (
-    INSERT INTO loom.group_tag (name, keywords)
-    SELECT tag, ARRAY[tag] FROM jsonb_array_elements_text(($6::text)::jsonb) AS tag
-    ON CONFLICT (name) DO NOTHING
+WITH saved AS (
+    INSERT INTO loom.channel_group
+        (id, name, note, ratio, channels, together, enabled, selectable, automatic, icon, position)
+    VALUES ($1, $2, $3, ($4::text)::numeric, ARRAY(SELECT jsonb_array_elements_text(($5::text)::jsonb)),
+            ARRAY(SELECT jsonb_array_elements_text(($6::text)::jsonb)), $7, $8, $9, $10,
+            (SELECT COALESCE(max(position), 0) + 1 FROM loom.channel_group))
+    ON CONFLICT (id) DO UPDATE
+    SET name = EXCLUDED.name, note = EXCLUDED.note, ratio = EXCLUDED.ratio, channels = EXCLUDED.channels,
+        together = EXCLUDED.together, enabled = EXCLUDED.enabled, selectable = EXCLUDED.selectable,
+        automatic = EXCLUDED.automatic, icon = EXCLUDED.icon
+    RETURNING id
+), members AS (
+    SELECT jsonb_array_elements_text(($12::text)::jsonb) AS user_id
+), removed AS (
+    DELETE FROM loom.group_access
+    WHERE $12::text IS NOT NULL AND group_id = $1 AND allowed AND user_id NOT IN (SELECT user_id FROM members)
+), added AS (
+    INSERT INTO loom.group_access (user_id, group_id, allowed, updated_by)
+    SELECT user_id, $1, true, $11 FROM members
+    ON CONFLICT (user_id, group_id) DO UPDATE
+    SET allowed = true, updated_by = EXCLUDED.updated_by, updated_at = now() WHERE NOT group_access.allowed
 )
-INSERT INTO loom.channel_group (id, name, note, ratio, channels, tags, enabled, selectable, automatic, icon, position)
-VALUES ($1, $2, $3, ($4::text)::numeric, ARRAY(SELECT jsonb_array_elements_text(($5::text)::jsonb)),
-        ARRAY(SELECT jsonb_array_elements_text(($6::text)::jsonb)), $7, $8, $9, $10,
-        (SELECT COALESCE(max(position), 0) + 1 FROM loom.channel_group))
-ON CONFLICT (id) DO UPDATE
-SET name = EXCLUDED.name, note = EXCLUDED.note, ratio = EXCLUDED.ratio, channels = EXCLUDED.channels,
-    tags = EXCLUDED.tags, enabled = EXCLUDED.enabled, selectable = EXCLUDED.selectable, automatic = EXCLUDED.automatic,
-    icon = EXCLUDED.icon
-RETURNING id
+SELECT id FROM saved
 """
 _NAME_TAKEN: Final = "SELECT 1 AS found FROM loom.channel_group WHERE name = $1 AND id <> $2"
 _REORDER: Final = """
 UPDATE loom.channel_group g SET position = wanted.place::int
 FROM jsonb_array_elements_text(($1::text)::jsonb) WITH ORDINALITY AS wanted (id, place)
 WHERE g.id = wanted.id RETURNING g.id
-"""
-_SAVE_TAG: Final = """
-INSERT INTO loom.group_tag (name, keywords)
-VALUES ($1, ARRAY(SELECT jsonb_array_elements_text(($2::text)::jsonb)))
-ON CONFLICT (name) DO UPDATE SET keywords = EXCLUDED.keywords RETURNING name
-"""
-_DELETE_TAG: Final = """
-WITH untagged AS (UPDATE loom.channel_group SET tags = array_remove(tags, $1) WHERE $1 = ANY(tags))
-DELETE FROM loom.group_tag WHERE name = $1 RETURNING name
 """
 _SET_ACCESS: Final = """
 WITH wanted AS (
@@ -61,6 +63,11 @@ RETURNING group_id
 
 
 class GroupForm(BaseModel):
+    """channels are in the order in which they are tried. Those in together share requests with the one before them.
+
+    members may use the group although it is not selectable. Without them, they stay as they are.
+    """
+
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     name: Name
@@ -68,25 +75,17 @@ class GroupForm(BaseModel):
     note: str = Field(default="", max_length=300)
     ratio: float = Field(default=1, ge=0, le=1000, allow_inf_nan=False)
     channels: tuple[str, ...] = Field(default=(), max_length=500)
-    tags: tuple[Name, ...] = Field(default=(), max_length=20)
+    together: tuple[str, ...] = Field(default=(), max_length=500)
     enabled: bool = True
     selectable: bool = True
-    automatic: bool = False
+    automatic: bool = True
+    members: tuple[str, ...] | None = Field(default=None, max_length=10_000)
 
 
 class GroupOrder(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     groups: tuple[str, ...] = Field(min_length=1, max_length=1000)
-
-
-class TagForm(BaseModel):
-    """A tag covers every model whose name contains one of its keywords."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
-
-    name: Name
-    keywords: tuple[Name, ...] = Field(min_length=1, max_length=50)
 
 
 class UserAccess(BaseModel):
@@ -99,53 +98,71 @@ class UserAccess(BaseModel):
 
 
 async def listed() -> Row:
+    await routing.reread()
     plan: Final = await routing.plan()
+    groups: Final = tuple(plan.groups.values())
     return {
         "items": [
             {
-                "id": group.id,
-                "name": group.name,
-                "icon": group.icon,
-                "note": group.note,
-                "ratio": group.ratio,
-                "channels": sorted(group.channels),
-                "tags": group.tags,
+                **shown,
+                "channels": list(group.channels),
+                "together": _together(group),
                 "enabled": group.enabled,
                 "selectable": group.selectable,
-                "automatic": group.automatic,
+                "members": sorted(user for (user, held), may in plan.access.items() if held == group.id and may),
             }
-            for group in plan.groups.values()
+            for group, shown in zip(groups, _shown(plan, groups), strict=True)
         ],
-        "tags": _tags(plan),
+        "tags": _tags(plan, groups),
     }
 
 
 async def offered(user_id: str) -> Row:
     """What a user may know. Channels are left out."""
     plan: Final = await routing.plan()
-    return {
-        "items": [
-            {
-                "id": group.id,
-                "name": group.name,
-                "icon": group.icon,
-                "note": group.note,
-                "ratio": group.ratio,
-                "tags": group.tags,
-                "automatic": group.automatic,
-            }
-            for group in plan.groups.values()
-            if plan.open_to(group, (user_id,))
-        ],
-        "tags": _tags(plan),
-    }
+    usable: Final = tuple(group for group in plan.groups.values() if plan.open_to(group, (user_id,)))
+    return {"items": _shown(plan, usable), "tags": _tags(plan, usable)}
 
 
-def _tags(plan: routing.Plan) -> list[Row]:
-    return [{"name": name, "keywords": keywords} for name, keywords in plan.tags.items()]
+def _shown(plan: routing.Plan, groups: Sequence[routing.Group]) -> list[Row]:
+    """sources numbers what can answer for each tag right now.
+
+    Groups with the same number depend on the same channel, so one is no backup for the other. The numbers mean nothing
+    outside this answer.
+    """
+    numbers: Final[dict[str, int]] = {}
+
+    def sources(group: routing.Group, kind: str) -> list[int]:
+        return [numbers.setdefault(channel, len(numbers)) for channel in sorted(plan.sources(group, kind))]
+
+    return [
+        {
+            "id": group.id,
+            "name": group.name,
+            "icon": group.icon,
+            "note": group.note,
+            "ratio": group.ratio,
+            "tags": plan.kinds(group),
+            "automatic": group.automatic,
+            "sources": {kind: sources(group, kind) for kind in plan.kinds(group)},
+        }
+        for group in groups
+    ]
 
 
-async def save(form: GroupForm, group_id: str | None = None) -> str:
+def _together(group: routing.Group) -> list[str]:
+    turns: Final = list(group.channels.items())
+    return [channel for (_, before), (channel, turn) in itertools.pairwise(turns) if before == turn]
+
+
+def _tags(plan: routing.Plan, groups: Sequence[routing.Group]) -> list[Row]:
+    """Only tags that one of the groups has. The one without a name stands for models no tag covers."""
+    icons: Final = {tag.name: tag.icon for tag in plan.tags}
+    held: Final = {kind for group in groups for kind in plan.kinds(group)}
+    return [{"name": name, "icon": icons.get(name, "")} for name in (*icons, routing.OTHER) if name in held]
+
+
+async def save(form: GroupForm, operator_id: str, group_id: str | None = None) -> str:
     saved_id: Final = group_id or f"group-{uuid.uuid4().hex[:12]}"
     if group_id is not None:
         await check_exist((group_id,))
@@ -157,12 +174,14 @@ async def save(form: GroupForm, group_id: str | None = None) -> str:
         form.name,
         form.note,
         str(form.ratio),
-        json.dumps(sorted(set(form.channels))),
-        json.dumps(list(dict.fromkeys(form.tags))),
+        json.dumps(list(dict.fromkeys(form.channels))),
+        json.dumps(list(dict.fromkeys(form.together))),
         form.enabled,
         form.selectable,
         form.automatic,
         form.icon,
+        operator_id,
+        None if form.members is None else json.dumps(list(dict.fromkeys(form.members))),
     )
     await routing.reread()
     return saved_id
@@ -176,16 +195,6 @@ async def delete(group_id: str) -> None:
 
 async def reorder(wanted: GroupOrder) -> None:
     await upstream.query(_REORDER, json.dumps(wanted.groups))
-    await routing.reread()
-
-
-async def save_tag(tag: TagForm) -> None:
-    await upstream.query(_SAVE_TAG, tag.name, json.dumps(list(dict.fromkeys(tag.keywords))))
-    await routing.reread()
-
-
-async def delete_tag(name: str) -> None:
-    await upstream.query(_DELETE_TAG, name)
     await routing.reread()
 
 

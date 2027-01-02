@@ -10,7 +10,7 @@ import { count, userLabel } from "@/lib/format";
 import { useLive } from "@/lib/live.ts";
 import { Page } from "@/ui/basics";
 import { Loading, LoadError, Pages } from "@/ui/table";
-import { useGroups } from "../group-parts";
+import { useGroups, useTagOf } from "../group-parts";
 import { CreateKey, EditKey, KeyRow, lightWay, nameOfKey, refreshKeys } from "../key-parts";
 import { useGo } from "../line";
 import { UserFilter } from "./user-filter";
@@ -26,12 +26,20 @@ export function AdminKeys() {
   const needle = useDeferredValue(search.trim());
   const openLine = useGo("all");
   const { groups, tags } = useGroups(true);
+  const tagOf = useTagOf(true);
   const { data, error } = useQuery({
     ...queries.keys({ page, userId: user, search: needle }),
     placeholderData: keepPreviousData,
   });
   const loose = useQuery(queries.overview()).data?.gaps.ownerless_keys ?? 0;
-  useLive("all", 1, (item) => lightWay(item, data?.keys, groups, tags));
+  useLive("all", 1, (item) => {
+    if (item.key)
+      lightWay(
+        item.key,
+        tagOf(item.model),
+        item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
+      );
+  });
   return (
     <Page
       title="密钥。"
@@ -67,6 +75,7 @@ export function AdminKeys() {
             index={index}
             owner={<Owner item={item} />}
             groups={groups}
+            tags={tags}
             scope={teamOf(item) ? `team:${teamOf(item)}` : "all"}
             onEdit={() => setEditing(item)}
           >
