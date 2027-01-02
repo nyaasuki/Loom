@@ -529,10 +529,6 @@ async def rename_user(app: FastAPI, user_id: str, alias: str) -> None:
     await _call_as_proxy(app, "POST", "/user/update", json={"user_id": user_id, "user_alias": alias})
 
 
-async def request_logs(app: FastAPI, query: Row) -> Row:
-    return (await _call_as_proxy(app, "GET", "/spend/logs/v2", params=query)).json()
-
-
 async def daily_activity(app: FastAPI, query: Row) -> Row:
     return (await _call_as_proxy(app, "GET", "/user/daily/activity/aggregated", params=query)).json()
 

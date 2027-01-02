@@ -208,11 +208,6 @@ async def my_groups(caller: Caller) -> Row:
     return await groups.offered(str(caller["user_id"]))
 
 
-@router.get("/me/logs")
-async def my_logs(request: Request, caller: Caller, wanted: Annotated[usage.LogFilter, Query()]) -> Row:
-    return await usage.own_logs(request.app, str(caller["user_id"]), wanted)
-
-
 @router.get("/me/requests")
 async def my_requests(caller: Caller, wanted: Annotated[requests.OwnPage, Query()]) -> Row:
     return await requests.listed(wanted, wanted.scope(str(caller["user_id"])), view="user")

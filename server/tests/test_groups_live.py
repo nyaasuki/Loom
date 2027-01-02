@@ -109,12 +109,12 @@ def test_users_see_groups_but_not_channels(proxy: Proxy, shop: Shop, new_user: N
         assert user.get("/spend/logs/v2").status_code == 403
         assert user.get("/health/liveliness").status_code == 200
         today = time.strftime("%Y-%m-%d", time.gmtime())
-        span = {"start_date": f"{today}T00:00:00Z", "end_date": f"{today}T23:59:59Z"}
+        span = {"since": f"{today}T00:00:00Z", "until": f"{today}T23:59:59Z"}
         deadline = time.time() + 30
-        while not (logs := user.get("/loom/api/me/logs", params=span).raise_for_status().json())["total"]:
+        while not (logs := user.get("/loom/api/me/requests", params=span).raise_for_status().json())["total"]:
             assert time.time() < deadline, "the request never reached the log"
             time.sleep(1)
-        charge = logs["data"][0]["metadata"]["spend_logs_metadata"]["loom_charge"]
+        charge = logs["items"][0]["charge"]
         assert (charge["group"], charge["ratio"]) == (group, 2)
         models = user.get("/loom/api/me/models").json()["items"]
         offers = next(model for model in models if model["name"] == shop.model)["offers"]
@@ -141,13 +141,13 @@ def test_users_see_which_groups_failed_but_not_why(proxy: Proxy, shop: Shop, new
     assert "Groups: loom-test-" in refused.json()["error"]["message"]
 
     today = time.strftime("%Y-%m-%d", time.gmtime())
-    span = {"start_date": f"{today}T00:00:00Z", "end_date": f"{today}T23:59:59Z"}
+    span = {"since": f"{today}T00:00:00Z", "until": f"{today}T23:59:59Z"}
     with proxy.as_key(shop.key(user_id, first)) as user:
         deadline = time.time() + 30
-        while (logs := user.get("/loom/api/me/logs", params=span).raise_for_status().json())["total"] < 2:
+        while (logs := user.get("/loom/api/me/requests", params=span).raise_for_status().json())["total"] < 2:
             assert time.time() < deadline, "the requests never reached the log"
             time.sleep(1)
-    trails = {row["status"]: row["metadata"]["spend_logs_metadata"]["loom_trail"] for row in logs["data"]}
+    trails = {"failure" if row["failed"] else "success": row["steps"] for row in logs["items"]}
     assert [(step["group"], step["result"]) for step in trails["success"]] == [(first, "failed"), (second, "answered")]
     assert {(step["group"], step["code"]) for step in trails["failure"]} == {(first, 500)}
     for secret in (down, up, "secret-", "litellm.", shop.served_by(down)["id"], "deployment"):
