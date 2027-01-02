@@ -18,7 +18,9 @@ import { Icon } from "@/ui/icon";
 import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
 import { Loading, LoadError } from "@/ui/table";
 import { ChannelSheet } from "./channel-sheet";
-import { providerText } from "./providers.ts";
+import { Tags } from "../group-parts";
+import { tagsOf } from "./group-sheet.tsx";
+import { linkText } from "./providers.ts";
 
 const EVERY = "";
 const MOST = 10;
@@ -55,13 +57,7 @@ export function Channels() {
         ))}
       </ul>
       {open && (open.id === null || chosen) ? (
-        <ChannelSheet
-          key={open.id ?? "new"}
-          channel={chosen}
-          start={open.tab}
-          onMade={(id) => setOpen({ id, tab: "models" })}
-          onClose={() => setOpen(null)}
-        />
+        <ChannelSheet key={open.id ?? "new"} channel={chosen} start={open.tab} onClose={() => setOpen(null)} />
       ) : null}
     </>
   );
@@ -126,9 +122,10 @@ function Network({ channels, onAdd }: { channels: readonly Channel[]; onAdd: () 
         const state = !channel.enabled ? "off" : down.has(channel.id) ? "down" : "up";
         const tier = serving.filter((other) => other.enabled && other.rules.priority === channel.rules.priority);
         const share = channel.rules.weight / tier.reduce((sum, other) => sum + other.rules.weight, 0);
-        const order = `优先级 ${channel.rules.priority}${
-          model !== EVERY && tier.length > 1 ? `，分到 ${Math.round(share * 100)}%` : ""
-        }`;
+        const order =
+          model !== EVERY && tier.length > 1
+            ? `分到 ${Math.round(share * 100)}%`
+            : `${count(channel.models.length)} 个模型`;
         const note =
           state === "off" ? (
             "已停用"
@@ -238,7 +235,10 @@ function ChannelRow({
     onSettled: () => client.invalidateQueries(),
   });
   const enabled = toggle.isPending ? toggle.variables : channel.enabled;
-  const { priority, weight, rpm, timeout } = channel.rules;
+  const { priority, rpm } = channel.rules;
+  const special = [priority === 1 ? "" : `优先级 ${priority}`, rpm === null ? "" : `每分钟 ${count(rpm)} 次`]
+    .filter(Boolean)
+    .join("，");
   return (
     <li
       aria-label={channel.name}
@@ -248,19 +248,22 @@ function ChannelRow({
       <Icon icon={channel.icon} name={channel.name} size="lg" className={cn(!enabled && "opacity-45")} />
       <div className={cn("min-w-0 transition-opacity", !enabled && "opacity-45")}>
         <b className="block truncate font-semibold">{channel.name}</b>
-        <span className="text-muted-foreground block truncate text-sm">{providerText(channel.provider)}</span>
+        <span className="text-muted-foreground block truncate text-sm">{linkText(channel)}</span>
       </div>
       <div className={cn("min-w-0 transition-opacity max-lg:hidden", !enabled && "opacity-45")}>
-        优先级 {priority}，权重 {weight}
-        <span className="text-muted-foreground block truncate text-sm">
-          {rpm === null ? "不限速" : `每分钟 ${count(rpm)} 次`}，{timeout === null ? "默认超时" : `${timeout} 秒超时`}
-        </span>
+        <Tags tags={tagsOf([channel], [channel.id])} named />
+        {special ? <span className="text-muted-foreground block truncate text-sm">{special}</span> : null}
       </div>
       <div className="min-w-0 max-lg:col-span-3 max-lg:row-start-2">
-        {groups?.length === 0 ? (
+        {channel.models.length === 0 ? (
+          <>
+            <Badge tone="bad">没有模型</Badge>
+            <span className="text-muted-foreground block text-sm">不会被调用</span>
+          </>
+        ) : groups?.length === 0 ? (
           <>
             <Badge tone="bad">没有加入分组</Badge>
-            <span className="text-muted-foreground block text-sm">用户无法使用</span>
+            <span className="text-muted-foreground block text-sm">用户无法调用</span>
           </>
         ) : (
           <>

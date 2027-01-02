@@ -5,10 +5,10 @@ import { Input } from "@/components/ui/input";
 import { Meter } from "@/dots/meter.tsx";
 import { type Offer, type OfferedGroup, type OfferedModel, queries } from "@/lib/data";
 import { compact, count, money, perMillion } from "@/lib/format";
-import { Badge, Page } from "@/ui/basics";
+import { Page } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
 import { Loading, LoadError } from "@/ui/table";
-import { ratioText } from "../group-parts";
+import { ratioText, TagMark } from "../group-parts";
 
 /** How many tokens one dot stands for. */
 const PER_DOT = 50_000;
@@ -22,7 +22,8 @@ const context = (tokens: number | null) =>
 export function UserModels() {
   const [search, setSearch] = useState("");
   const { data, error } = useQuery(queries.offeredModels());
-  const groups = useQuery(queries.offeredGroups()).data?.items;
+  const offered = useQuery(queries.offeredGroups()).data;
+  const groups = offered?.items;
   const needle = useDeferredValue(search.trim().toLowerCase());
   const rows = data?.filter((model) => model.name.toLowerCase().includes(needle));
   return (
@@ -42,7 +43,22 @@ export function UserModels() {
     >
       {error ? <LoadError error={error} /> : null}
       {!data && !error ? <Loading /> : null}
-      <ul>{rows?.map((model, index) => <ModelRow key={model.name} model={model} index={index} groups={groups} />)}</ul>
+      {[...(offered?.tags ?? []), null].map((tag) => {
+        const of = rows?.filter((model) => model.tag === (tag?.name ?? null));
+        return of?.length ? (
+          <section key={tag?.name ?? ""} aria-label={tag?.name ?? "其他"}>
+            <h2 className="flex min-h-12 items-center gap-2.5 text-xl font-semibold">
+              {tag ? <TagMark name={tag.name} icon={tag.icon} /> : null}
+              {tag?.name ?? "其他"}
+            </h2>
+            <ul>
+              {of.map((model, index) => (
+                <ModelRow key={model.name} model={model} index={index} groups={groups} />
+              ))}
+            </ul>
+          </section>
+        ) : null;
+      })}
       {rows?.length === 0 && needle ? <p className="text-muted-foreground border-t py-10">没有匹配的模型。</p> : null}
       {data && data.length > 0 ? (
         <p className="text-muted-foreground text-sm">价格单位为每百万 tokens，按实际回答的分组扣费。</p>
@@ -96,7 +112,6 @@ function OfferRow({ offer, model, group }: { offer: Offer; model: string; group:
         {group ? (
           <span className="text-brand text-sm font-semibold whitespace-nowrap">{ratioText(group.ratio)}</span>
         ) : null}
-        {offer.automatic ? <Badge>自动</Badge> : null}
       </span>
       <div className="min-w-0 max-md:col-span-2 max-md:row-start-2">
         {tokens === null ? (

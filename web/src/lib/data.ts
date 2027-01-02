@@ -43,6 +43,15 @@ const ledgerSchema = z.object({
 });
 export type LedgerEntry = z.output<typeof ledgerSchema>["items"][number];
 
+/** groups is null while the tags without an order of their own follow the administrator's. */
+const choiceFields = {
+  groups: z
+    .array(z.string())
+    .nullish()
+    .transform((value) => value ?? null),
+  tags: z.record(z.string(), z.array(z.string())).default({}),
+};
+
 const keySchema = z.object({
   token: z.string(),
   key_name: text,
@@ -60,18 +69,18 @@ const keySchema = z.object({
   last_active: text,
   metadata: z
     .object({
-      loom_groups: z
-        .object({ groups: z.array(z.string()), tags: z.record(z.string(), z.array(z.string())).default({}) })
-        .nullish()
-        .catch({ groups: [], tags: {} }),
+      loom_groups: z.object(choiceFields).nullish().catch({ groups: [], tags: {} }),
     })
     .nullish(),
   user: z.object({ user_email: text, user_alias: text }).nullish(),
 });
 export type Key = z.output<typeof keySchema>;
 
-/** The groups a key uses, best first. tags holds another order for the models that a tag covers. */
-export type GroupChoice = { groups: readonly string[]; tags: Readonly<Record<string, readonly string[]>> };
+/** The groups a key uses, best first: an order for each tag, and one for all the others. */
+export type GroupChoice = {
+  groups: readonly string[] | null;
+  tags: Readonly<Record<string, readonly string[]>>;
+};
 
 const groupSchema = z.object({
   id: z.string(),
@@ -79,6 +88,7 @@ const groupSchema = z.object({
   icon: z.string(),
   note: z.string(),
   ratio: z.number(),
+  /** The tags of the models it offers. Nobody sets them by hand. */
   tags: z.array(z.string()),
   automatic: z.boolean(),
 });
@@ -89,11 +99,24 @@ const fullGroupSchema = groupSchema.extend({
   channels: z.array(z.string()),
   enabled: z.boolean(),
   selectable: z.boolean(),
+  /** Who may use it although it is not open to everyone. */
+  members: z.array(z.string()),
 });
 export type Group = z.output<typeof fullGroupSchema>;
 
-const tagSchema = z.object({ name: z.string(), keywords: z.array(z.string()) });
+/** What kind of model it is. Every model has one tag at most: the first with a word that its name contains. */
+const tagSchema = z.object({ name: z.string(), icon: z.string() });
 export type Tag = z.output<typeof tagSchema>;
+const fullTagSchema = tagSchema.extend({
+  keywords: z.array(z.string()),
+  /** Null follows the markup for all other models. */
+  markup: z.object({ percentage: z.number(), fixed_amount: z.number() }).nullable(),
+  models: z.array(z.string()),
+});
+export type FullTag = z.output<typeof fullTagSchema>;
+export type Markup = NonNullable<FullTag["markup"]>;
+export type TagForm = Omit<FullTag, "models">;
+export type GroupForm = Omit<Group, "id" | "tags">;
 
 const keysSchema = z.object({ keys: z.array(keySchema), total_count: z.number().nullish() });
 
@@ -252,6 +275,7 @@ export type Offer = z.output<typeof offerSchema>;
 
 const offeredModelSchema = z.object({
   name: z.string(),
+  tag: text,
   mode: text,
   max_input_tokens: num,
   offers: z.array(offerSchema),
@@ -261,6 +285,7 @@ export type OfferedModel = z.output<typeof offeredModelSchema>;
 const modelSchema = z.object({
   id: z.string(),
   name: z.string(),
+  tag: text,
   target: text,
   provider: text,
   markup: z.object({ factor: z.number(), fee: z.number() }),
@@ -343,14 +368,6 @@ const channelSchema = z.object({
 });
 export type Channel = z.output<typeof channelSchema>;
 export type ChannelForm = Pick<Channel, "name" | "icon" | "rules"> & { key?: string; address?: string };
-
-const marginSchema = z.union([
-  z.number().transform((percentage) => ({ percentage, fixed_amount: 0 })),
-  z.object({ percentage: z.number().default(0), fixed_amount: z.number().default(0) }),
-]);
-export type Margin = z.output<typeof marginSchema>;
-
-const marginsSchema = z.object({ values: z.record(z.string(), marginSchema), editable: z.boolean() });
 
 const routerSettingsSchema = z.object({
   current_values: z.object({
@@ -544,7 +561,6 @@ export async function wholeLedger(scope: Scope, filter: LedgerFilter): Promise<L
 }
 
 const REFUSE_UNPRICED = "/config/block_requests_for_models_without_pricing";
-const MARGINS = "/config/cost_margin_config";
 
 /** What visitors and users get to see, depending on what the administrator has set up. */
 const featuresSchema = z.object({
@@ -704,9 +720,7 @@ const teamKeySchema = z
     expires: text,
     created_at: text,
     last_active: text,
-    groups: z
-      .object({ groups: z.array(z.string()), tags: z.record(z.string(), z.array(z.string())).default({}) })
-      .nullish(),
+    groups: z.object(choiceFields).nullish(),
     user_id: text,
     user_email: text,
     user_alias: text,
@@ -894,13 +908,25 @@ export const queries = {
       queryFn: () =>
         request("/loom/api/admin/groups", z.object({ items: z.array(fullGroupSchema), tags: z.array(tagSchema) })),
     }),
+  /** In the order in which they are matched. other is the markup of models without a tag of their own. */
+  tags: () =>
+    queryOptions({
+      queryKey: ["tags"],
+      queryFn: () =>
+        request(
+          "/loom/api/admin/tags",
+          z.object({
+            items: z.array(fullTagSchema),
+            other: z.object({ percentage: z.number(), fixed_amount: z.number() }),
+          }),
+        ),
+    }),
   channels: () =>
     queryOptions({
       queryKey: ["channels"],
       queryFn: async () =>
         (await request("/loom/api/admin/channels", z.object({ items: z.array(channelSchema) }))).items,
     }),
-  margins: () => queryOptions({ queryKey: ["margins"], queryFn: () => request(MARGINS, marginsSchema) }),
   routerSettings: () =>
     queryOptions({
       queryKey: ["router-settings"],
@@ -1059,15 +1085,15 @@ export const actions = {
     request(`/loom/api/admin/keys/${encodeURIComponent(token)}/groups`, anything, { method: "PUT", body: { groups } }),
   setUserGroups: (user_id: string, groups: Record<string, boolean>) =>
     request("/loom/api/admin/users/groups", anything, { method: "PUT", body: { user_id, groups } }),
-  createGroup: (group: Omit<Group, "id">) =>
-    request("/loom/api/admin/groups", anything, { method: "POST", body: group }),
-  updateGroup: ({ id, ...group }: Group) =>
+  createGroup: (group: GroupForm) => request("/loom/api/admin/groups", anything, { method: "POST", body: group }),
+  updateGroup: ({ id, ...group }: GroupForm & { id: string }) =>
     request(`/loom/api/admin/groups/${id}`, anything, { method: "PUT", body: group }),
   deleteGroup: (id: string) => request(`/loom/api/admin/groups/${id}`, anything, { method: "DELETE" }),
   orderGroups: (groups: readonly string[]) =>
     request("/loom/api/admin/groups/order", anything, { method: "PUT", body: { groups } }),
-  saveTag: (tag: Tag) => request("/loom/api/admin/tags", anything, { method: "PUT", body: tag }),
-  deleteTag: (name: string) => request("/loom/api/admin/tags", anything, { method: "DELETE", query: { name } }),
+  /** Replaces all tags. Their order decides which one a model gets. */
+  saveTags: (tags: readonly TagForm[], other: Markup) =>
+    request("/loom/api/admin/tags", anything, { method: "PUT", body: { items: tags, other } }),
   createChannel: (channel: ChannelForm & { provider: string }) =>
     request("/loom/api/admin/channels", z.object({ id: z.string() }), { method: "POST", body: channel }),
   updateChannel: (id: string, channel: ChannelForm) =>
@@ -1188,9 +1214,9 @@ export const actions = {
     ),
   saveSettings: (change: Partial<Settings>) =>
     request("/loom/api/admin/settings", anything, { method: "PUT", body: change }),
-  /** Replaces every margin, so pass on the ones that stay. */
-  saveMargins: (margins: Record<string, Margin>) =>
-    request("/loom/api/admin/markup", anything, { method: "PUT", body: margins }),
+  /** One price for a model whichever channel it comes from. Null follows the official price. */
+  setPrice: (name: string, price: { input: number; output: number } | null) =>
+    request("/loom/api/admin/models/price", anything, { method: "PUT", body: { name, price } }),
   saveFallback: (model: string, fallback_models: string[]) =>
     request("/fallback", anything, { method: "POST", body: { model, fallback_models, fallback_type: "general" } }),
   deleteFallback: (model: string) =>

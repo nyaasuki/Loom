@@ -1,22 +1,27 @@
-/** Adding a model by hand, and everything that can be changed about one. */
-import { useQueryClient } from "@tanstack/react-query";
+/** Everything about one model: its price, the channels it comes from, and which model answers when all of them fail. */
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
+import { SureButton } from "@/components/sure-button";
+import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
-import { type Art, Danger, Sheet } from "@/components/ui/sheet";
+import { type Art, Sheet } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { Glyph } from "@/dots/glyph.tsx";
 import { halftone } from "@/dots/halftone.ts";
-import { bigMark } from "@/dots/shapes.ts";
-import { patterns } from "@/dots/patterns.ts";
-import { actions, type Channel, type Health, type Model } from "@/lib/data";
-import { count, spaced, when } from "@/lib/format";
-import { Field, fieldLegend, Notice, TextField } from "@/ui/basics";
-import { FormDialog, SheetForm } from "@/ui/dialog";
-import { officialName, providerText } from "./providers.ts";
+import { cn } from "@/lib/cn.ts";
+import { actions, type Channel, type Group, type Health, queries } from "@/lib/data";
+import { count, perMillion, when } from "@/lib/format";
+import { move } from "@/lib/groups.ts";
+import { fieldLegend, TextField } from "@/ui/basics";
+import { SheetForm } from "@/ui/dialog";
+import { Icon } from "@/ui/icon";
+import { groupPrices, type Named } from "./models.tsx";
+import { PlainPulse, probeText, useProbes } from "./model-parts";
+import { officialName } from "./providers.ts";
 
-const useNameArt = (name: string): Art =>
-  useCallback((area) => (name ? halftone(name, area, 4.4, "ink") : bigMark(patterns.price, area)), [name]);
+const useNameArt = (name: string): Art => useCallback((area) => halftone(name, area, 4.4, "ink"), [name]);
 
 const perToken = (perMillionTokens: string) => Number(perMillionTokens) / 1_000_000;
 const asField = (price: number | null) => (price === null ? "" : String(Number((price * 1_000_000).toPrecision(10))));
@@ -42,7 +47,7 @@ function PriceFields({
         label="价格"
         value={value.pricing}
         options={[
-          ["synced", "跟随价格同步"],
+          ["synced", "官方价"],
           ["own", "单独定价"],
         ]}
         onChange={(pricing) => onChange({ ...value, pricing })}
@@ -65,7 +70,7 @@ function PriceFields({
       ) : null}
       <p className="text-muted-foreground mt-2 text-sm">
         {value.pricing === "own"
-          ? "不随官方价格变化。"
+          ? "对所有渠道生效，不随官方价变化。"
           : row
             ? `按 ${officialName(row)} 的官方价计费。`
             : "没有匹配的官方价格。"}
@@ -74,195 +79,208 @@ function PriceFields({
   );
 }
 
-export function CreateModel({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState("");
-  const [target, setTarget] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [apiBase, setApiBase] = useState("");
-  const [prices, setPrices] = useState<Prices>({ pricing: "synced", input: "", output: "" });
-  const art = useNameArt(name.trim());
-  return (
-    <FormDialog
-      title="添加模型"
-      lead="需要跨供应商切换时，请在“渠道”中添加。"
-      art={art}
-      artHeight={84}
-      submit="添加模型"
-      done="模型已添加"
-      onClose={onClose}
-      onSubmit={async () => {
-        await actions.createModel({
-          model_name: name.trim(),
-          litellm_params: {
-            model: target.trim(),
-            ...(apiKey ? { api_key: apiKey } : {}),
-            ...(apiBase.trim() ? { api_base: apiBase.trim() } : {}),
-            ...(prices.pricing === "own"
-              ? { input_cost_per_token: perToken(prices.input), output_cost_per_token: perToken(prices.output) }
-              : {}),
-          },
-        });
-        // The model is saved either way, and the server looks again by itself.
-        await actions.matchPrices().catch(() => undefined);
-      }}
-    >
-      <TextField
-        label="名称（调用时使用）"
-        placeholder="例如：gpt-4o"
-        required
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-      />
-      <TextField
-        label="供应商模型"
-        hint="格式：供应商/模型。"
-        placeholder="例如：openai/gpt-4o"
-        required
-        value={target}
-        onChange={(event) => setTarget(event.target.value)}
-      />
-      <TextField
-        label="供应商密钥"
-        hint="加密保存，不再显示。"
-        placeholder="sk-…"
-        type="password"
-        autoComplete="off"
-        value={apiKey}
-        onChange={(event) => setApiKey(event.target.value)}
-      />
-      <TextField
-        label="接口地址（可选）"
-        hint="仅自建或中转服务需要。"
-        placeholder="https://"
-        type="url"
-        value={apiBase}
-        onChange={(event) => setApiBase(event.target.value)}
-      />
-      <PriceFields value={prices} onChange={setPrices} />
-    </FormDialog>
-  );
-}
+const tabs = [
+  ["price", "价格"],
+  ["sources", "渠道"],
+  ["backups", "备用模型"],
+] as const;
 
-type Tab = "rules" | "checks" | "channel";
-
-export function ManageModel({
-  model,
+export function ModelSheet({
+  row,
+  names,
   channels,
-  health,
+  groups,
   onClose,
 }: {
-  model: Model;
+  row: Named;
+  names: readonly string[];
   channels: readonly Channel[];
-  health: Health | undefined;
+  groups: readonly Group[];
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>(model.editable ? "rules" : "checks");
-  const art = useNameArt(model.name);
-  const fitting = channels.filter((channel) => channel.provider === model.provider && channel.id !== model.channel);
-  const tabs: (readonly [Tab, string])[] = [
-    ...(model.editable ? [["rules", "设置"] as const] : []),
-    ["checks", "测试记录"],
-    ...(model.editable && fitting.length > 0 ? [["channel", "换渠道"] as const] : []),
-  ];
-  const home = channels.find((channel) => channel.id === model.channel);
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>("price");
+  const art = useNameArt(row.name);
   return (
-    <Sheet
-      title={model.editable ? "设置模型" : "查看模型"}
-      lead={`${model.name}，来自${home ? spaced(home.name) : `${providerText(model.provider)}，未归入渠道`}`}
-      art={art}
-      artHeight={84}
-      onClose={onClose}
-    >
+    <Sheet title={row.name} lead={row.tag ?? "其他模型"} art={art} artHeight={84} onClose={onClose}>
       <Segmented label="内容" value={tab} options={tabs} onChange={setTab} className="mb-5" />
-      {tab === "rules" ? <Rules model={model} /> : null}
-      {tab === "checks" ? <Checks health={health} /> : null}
-      {tab === "channel" ? <Move model={model} channels={fitting} /> : null}
+      {tab === "price" ? <Price row={row} groups={groups} /> : null}
+      {tab === "sources" ? <Sources row={row} channels={channels} /> : null}
+      {tab === "backups" ? <Backups name={row.name} names={names} /> : null}
     </Sheet>
   );
 }
 
-function Rules({ model }: { model: Model }) {
-  const client = useQueryClient();
-  const toast = useToast();
-  const [name, setName] = useState(model.name);
-  const [target, setTarget] = useState(model.target ?? "");
-  const [apiKey, setApiKey] = useState("");
-  const [apiBase, setApiBase] = useState(model.api_base ?? "");
+function Price({ row, groups }: { row: Named; groups: readonly Group[] }) {
+  const base = row.sources.find((model) => model.priced) ?? row.sources[0];
   const [prices, setPrices] = useState<Prices>({
-    pricing: model.own_price ? "own" : "synced",
-    input: asField(model.input),
-    output: asField(model.output),
+    pricing: base?.own_price ? "own" : "synced",
+    input: asField(base?.input ?? null),
+    output: asField(base?.output ?? null),
   });
+  const final = groupPrices(row, groups);
   return (
     <SheetForm
       submit="保存"
-      done="模型已保存"
-      onSubmit={async () => {
-        await actions.updateModel(model.id, {
-          model_name: name.trim(),
-          // The price was matched with the old name, and must not stay for another model.
-          ...(model.priced_as && target.trim() !== model.target ? { model_info: { base_model: target.trim() } } : {}),
-          litellm_params: {
-            model: target.trim(),
-            ...(apiKey ? { api_key: apiKey } : {}),
-            ...(apiBase.trim() && !model.channel ? { api_base: apiBase.trim() } : {}),
-            ...(prices.pricing === "own"
-              ? { input_cost_per_token: perToken(prices.input), output_cost_per_token: perToken(prices.output) }
-              : { input_cost_per_token: null, output_cost_per_token: null }),
-          },
-        });
-        // The model is saved either way, and the server looks again by itself.
-        await actions.matchPrices().catch(() => undefined);
-      }}
-      after={
-        <Danger
-          text="删除模型"
-          action="删除模型"
-          question={model.channel ? "其他渠道的同名模型不受影响。" : "用户立即无法调用，供应商密钥一并删除。"}
-          onConfirm={async () => {
-            await actions.deleteModel(model.id);
-            await client.invalidateQueries();
-            toast("模型已删除");
-          }}
-        />
+      done="价格已保存"
+      onSubmit={() =>
+        actions.setPrice(
+          row.name,
+          prices.pricing === "own" ? { input: perToken(prices.input), output: perToken(prices.output) } : null,
+        )
       }
     >
-      <TextField
-        label="名称（调用时使用）"
-        hint={name.trim() === model.name ? undefined : "保存后需使用新名称调用。"}
-        required
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-      />
-      <TextField
-        label="供应商模型"
-        hint="格式：供应商/模型。"
-        required
-        value={target}
-        onChange={(event) => setTarget(event.target.value)}
-      />
-      {model.channel ? null : (
-        <>
-          <TextField
-            label="供应商密钥"
-            placeholder="已保存，留空则不修改"
-            type="password"
-            autoComplete="off"
-            value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
-          />
-          <TextField
-            label="接口地址"
-            hint={model.api_base ? "恢复官方地址需删除后重新添加。" : "仅自建或中转服务需要。"}
-            placeholder="https://"
-            type="url"
-            required={model.api_base !== null}
-            value={apiBase}
-            onChange={(event) => setApiBase(event.target.value)}
-          />
-        </>
+      <PriceFields value={prices} row={base?.priced_as ?? base?.price_key ?? null} onChange={setPrices} />
+      {final.length > 0 ? (
+        <table className="w-full text-[15px]">
+          <thead className="text-muted-foreground text-sm">
+            <tr>
+              <th className="py-1.5 text-left font-normal">用户付，每百万</th>
+              <th className="py-1.5 text-right font-normal">输入</th>
+              <th className="py-1.5 text-right font-normal">输出</th>
+            </tr>
+          </thead>
+          <tbody>
+            {final.map(({ group, input, output }) => (
+              <tr key={group.id} className="border-t">
+                <td className="py-2.5">
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon icon={group.icon} name={group.name} size="sm" />
+                    <span className="truncate">{group.name}</span>
+                  </span>
+                </td>
+                <td className="py-2.5 text-right">{perMillion(input)}</td>
+                <td className="py-2.5 text-right font-semibold">{perMillion(output)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="text-muted-foreground">不在任何分组中，用户无法调用。</p>
       )}
-      <PriceFields value={prices} row={target.trim() === model.target ? model.priced_as : null} onChange={setPrices} />
+    </SheetForm>
+  );
+}
+
+function Sources({ row, channels }: { row: Named; channels: readonly Channel[] }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const { probes, test, healthOf } = useProbes();
+  return (
+    <ul className="pb-6">
+      {row.sources.map((model) => {
+        const channel = channels.find((item) => item.id === model.channel);
+        const name = channel?.name ?? "未归入渠道";
+        const probe = probes.get(model.id);
+        const health = healthOf(model.id);
+        const { text, bad } = probeText(probe, health);
+        return (
+          <li key={model.id} aria-label={name} className="border-t py-3.5 leading-snug">
+            <div className="flex items-center gap-3">
+              <Icon icon={channel?.icon ?? ""} name={name} />
+              <span className="min-w-0 flex-1">
+                <b className="block truncate font-semibold">{name}</b>
+                <span className="text-muted-foreground block truncate text-sm">{model.target}</span>
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={probe?.busy}
+                aria-label={`测试 ${name}`}
+                onClick={() => void test([model.id])}
+              >
+                测试
+              </Button>
+              <Switch
+                checked={!model.blocked}
+                disabled={!model.editable}
+                aria-label={`启用 ${name}`}
+                onCheckedChange={async (on) => {
+                  await actions.updateModel(model.id, { blocked: !on }).catch((error: Error) => toast(error.message));
+                  await client.invalidateQueries();
+                }}
+              />
+            </div>
+            <div className="mt-2 grid grid-cols-[1fr_auto] items-center gap-4">
+              <PlainPulse probe={probe} health={health} />
+              <span role="status" className={cn("text-muted-foreground text-sm", bad && "text-destructive")}>
+                {text}
+              </span>
+            </div>
+            <details className="group/more mt-1">
+              <summary className="text-muted-foreground flex min-h-10 cursor-pointer list-none items-center justify-between text-sm">
+                测试记录
+                <Glyph mark="chevron" size={12} className="transition-transform group-open/more:rotate-180" />
+              </summary>
+              <Checks health={health} />
+            </details>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const MOST_BACKUPS = 5;
+
+function Backups({ name, names }: { name: string; names: readonly string[] }) {
+  const client = useQueryClient();
+  const saved = useQuery(queries.routerSettings()).data?.current_values.fallbacks;
+  const before = saved?.flatMap((rule) => rule[name] ?? []).map(String) ?? [];
+  const [draft, setDraft] = useState<readonly string[] | null>(null);
+  const backups = draft ?? before;
+  const left = names.filter((other) => other !== name && !backups.includes(other));
+  return (
+    <SheetForm
+      submit="保存"
+      done="备用模型已保存"
+      disabled={draft === null}
+      onSubmit={async () => {
+        await (backups.length > 0 ? actions.saveFallback(name, [...backups]) : actions.deleteFallback(name));
+        await client.invalidateQueries({ queryKey: ["router-settings"] });
+      }}
+    >
+      <p className="text-muted-foreground">
+        所有分组失败后按顺序切换，按实际回答的模型扣费。备用模型不受用户的模型权限限制。
+      </p>
+      <ol>
+        {backups.map((other, index) => (
+          <li key={other} className="flex min-h-14 items-center gap-2 border-t">
+            <span className="text-muted-foreground w-8">{index + 1}</span>
+            <b
+              className={cn(
+                "min-w-0 flex-1 truncate font-semibold",
+                !names.includes(other) && "text-destructive line-through",
+              )}
+            >
+              {other}
+            </b>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={index === 0}
+              aria-label={`${other} 上移`}
+              onClick={() => setDraft(move(backups, index, index - 1))}
+            >
+              <Glyph mark="up" size={14} />
+            </Button>
+            <SureButton
+              label={`去掉 ${other}`}
+              sure="确认去掉"
+              onSure={async () => setDraft(backups.filter((item) => item !== other))}
+            />
+          </li>
+        ))}
+      </ol>
+      {backups.length < MOST_BACKUPS && left.length > 0 ? (
+        <Select
+          label="添加备用模型"
+          placeholder="添加备用模型"
+          value=""
+          options={left.map((other) => ({ value: other, text: other }))}
+          onChange={(other) => setDraft([...backups, other])}
+        />
+      ) : null}
     </SheetForm>
   );
 }
@@ -295,30 +313,5 @@ function Checks({ health }: { health: Health | undefined }) {
         ))}
       </ul>
     </div>
-  );
-}
-
-function Move({ model, channels }: { model: Model; channels: readonly Channel[] }) {
-  const [channel, setChannel] = useState("");
-  return (
-    <SheetForm
-      submit="移过去"
-      done="模型已换到新渠道"
-      disabled={!channel}
-      onSubmit={() => actions.moveModel(model.id, channel)}
-    >
-      <Field label="换到哪个渠道">
-        {(id) => (
-          <Select
-            id={id}
-            placeholder="选择渠道"
-            value={channel}
-            options={channels.map((item) => ({ value: item.id, text: item.name }))}
-            onChange={setChannel}
-          />
-        )}
-      </Field>
-      {model.channel ? null : <Notice tone="warn">模型自身的供应商密钥和接口地址将被删除，不可恢复。</Notice>}
-    </SheetForm>
   );
 }

@@ -1,6 +1,6 @@
 /** One key's line: the groups its requests try, one after another, and the place to change that. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { type KeyboardEvent, type PointerEvent, useMemo, useRef, useState } from "react";
 import { LiveList, failureText } from "@/components/live-list";
 import { Way } from "@/components/way";
@@ -22,10 +22,11 @@ import {
   queries,
   type Request,
   type Scope,
+  type Tag,
 } from "@/lib/data";
 import { failureKind } from "@/lib/failures.ts";
 import { count } from "@/lib/format";
-import { covers, lanesOf, move, without, withLane } from "@/lib/groups.ts";
+import { lanesOf, move, withLane } from "@/lib/groups.ts";
 import { useLive } from "@/lib/live.ts";
 import { currentSession } from "@/lib/session.ts";
 import { iconGroup, lineHeight, linePicture, type Node, planLine, Travel } from "@/pictures/line.ts";
@@ -33,10 +34,9 @@ import { Notice, Page, Panel } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
 import { iconDots, markDots, useIconDots } from "@/ui/icon-dots.ts";
 import { Loading, LoadError } from "@/ui/table";
-import { ratioText, Tags, useGroups } from "./group-parts";
+import { ratioText, TagMark, Tags, useGroups, useTagOf } from "./group-parts";
 import { EditKey, lineLink, refreshKeys } from "./key-parts";
 
-const GENERAL = "";
 export const roleOf = (index: number) => (index === 0 ? "主用" : index === 1 ? "备用" : `备用 ${index}`);
 
 export function KeyLine({ token, scope }: { token: string; scope: Scope }) {
@@ -55,7 +55,7 @@ export function KeyLine({ token, scope }: { token: string; scope: Scope }) {
       </Page>
     );
   if (!key || !groups || !tags) return <Loading />;
-  return <Line key={token} item={key} groups={groups} keywords={tags} scope={scope} />;
+  return <Line key={token} item={key} groups={groups} tags={tags} scope={scope} />;
 }
 
 const teamIn = (scope: Scope) => (scope === "mine" || scope === "all" ? null : scope.slice(5));
@@ -78,12 +78,12 @@ function Back({ scope }: { scope: Scope }) {
 function Line({
   item,
   groups,
-  keywords,
+  tags,
   scope,
 }: {
   item: Key;
   groups: readonly OfferedGroup[];
-  keywords: readonly { name: string; keywords: string[] }[];
+  tags: readonly Tag[];
   scope: Scope;
 }) {
   const client = useQueryClient();
@@ -91,7 +91,8 @@ function Line({
   const session = currentSession();
   const saved = item.metadata?.loom_groups ?? null;
   const [choice, setChoice] = useState<GroupChoice | null>(saved);
-  const [tab, setTab] = useState(GENERAL);
+  const asked = useSearch({ strict: false }).tag;
+  const [tab, setTab] = useState(asked);
   const [editing, setEditing] = useState(false);
   const [back, setBack] = useState<readonly Request[] | null>(null);
   const travel = useRef<Travel>(null);
@@ -115,10 +116,11 @@ function Line({
     save.mutate(next);
   };
 
-  const lanes = lanesOf(choice, groups);
-  const lane = lanes.find((other) => (other.tag ?? GENERAL) === tab) ?? lanes[0]!;
-  const words = lane.tag === null ? null : keywords.find((tag) => tag.name === lane.tag)?.keywords ?? [lane.tag];
-  const mine = (request: Request) => request.key === item.token && (!words || covers(words, request.model ?? ""));
+  const lanes = lanesOf(choice, groups, tags);
+  const lane = lanes.find((other) => other.tag === tab) ?? lanes[0] ?? { tag: "", ids: [], own: false };
+  const { tag } = lane;
+  const tagOf = useTagOf(scope === "all");
+  const mine = (request: Request) => request.key === item.token && tagOf(request.model) === tag;
   // Teams have no counts of their own: administrators read everyone's, others only see their own requests.
   const team = teamIn(scope);
   const work = useQuery(queries.groupWork(team ? (session?.isAdmin ? "all" : "mine") : scope, item.token)).data;
@@ -146,21 +148,14 @@ function Line({
 
   const chain = lane.ids.map((id) => groups.find((group) => group.id === id) ?? gone(id));
   const isDown = (id: string) => work?.find((other) => other.group === id)?.down ?? false;
-  const reorder = (ids: readonly string[]) => change(withLane(choice, { tag: lane.tag, ids }));
-  const add = (id: string) => {
-    const before = choice ?? { groups: lane.ids, tags: {} };
-    change({ ...before, groups: [...before.groups, id] });
-  };
+  const reorder = (ids: readonly string[]) => change(withLane(choice, lanes, tag, ids));
+  const add = (id: string) => reorder([...lane.ids, id]);
   const remove = (id: string) => {
-    const before = choice ?? { groups: lane.ids, tags: {} };
-    if (before.groups.length === 1) {
-      toast("至少保留一个分组");
-      return;
-    }
-    change(without(before, id));
+    if (lane.ids.length === 1) toast("至少保留一个分组");
+    else reorder(lane.ids.filter((other) => other !== id));
   };
-  const rest = groups.filter((group) => !(choice?.groups ?? lane.ids).includes(group.id));
-  const telling = tell(chain, lane.tag, isDown);
+  const rest = groups.filter((group) => group.tags.includes(tag) && !lane.ids.includes(group.id));
+  const telling = tell(chain, tag, isDown);
   return (
     <Page
       title={telling.title}
@@ -177,11 +172,20 @@ function Line({
     >
       {item.blocked ? <Notice tone="bad">密钥已停用，请求会被拒绝。</Notice> : null}
       <div className="text-muted-foreground -mb-2 flex flex-wrap items-center gap-x-4 gap-y-3">
-        {lanes.length > 1 ? (
+        {lanes.length > 0 ? (
           <Segmented
-            label="哪类模型"
-            value={lane.tag ?? GENERAL}
-            options={lanes.map(({ tag }) => [tag ?? GENERAL, tag === null ? "默认顺序" : `${tag} 模型`] as const)}
+            label="标签"
+            value={tag}
+            options={lanes.map(
+              ({ tag: name }) =>
+                [
+                  name,
+                  <span key={name} className="inline-flex items-center gap-2">
+                    <TagMark name={name} />
+                    {name}
+                  </span>,
+                ] as const,
+            )}
             onChange={(next) => {
               travel.current?.clear();
               setBack(null);
@@ -193,14 +197,14 @@ function Line({
         <Segmented
           label="怎么选分组"
           tone="dark"
-          value={choice ? "own" : "auto"}
+          value={lane.own ? "own" : "auto"}
           options={[
             ["auto", "自动"],
             ["own", "自己排"],
           ]}
-          onChange={(mode) => change(mode === "auto" ? null : { groups: lane.ids, tags: {} })}
+          onChange={(mode) => change(withLane(choice, lanes, tag, mode === "auto" ? null : lane.ids))}
         />
-        <span>{choice ? "拖动图标排序，按实际回答的分组倍率扣费。" : "使用管理员设置的顺序。"}</span>
+        <span>{lane.own ? "拖动图标排序，按实际回答的分组扣费。" : "使用推荐顺序，拖动图标可自己排。"}</span>
       </div>
       <Track
         item={item}
@@ -208,17 +212,17 @@ function Line({
         groups={groups}
         work={work}
         counted={counted}
-        words={words}
+        answers={(model) => tagOf(model) === tag}
         travel={travel.current}
         label={`${telling.title}${telling.lead}`}
         onOrder={reorder}
-        onRemove={lane.tag === null ? remove : undefined}
+        onRemove={remove}
       />
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="最近的请求">
           <LiveList
             items={shown}
-            empty={`最近一天没有${lane.tag ? ` ${lane.tag} 模型的` : ""}请求。`}
+            empty={`最近没有 ${tag} 请求。`}
             lead={(request) => <Way item={request} groups={groups} named={false} />}
             title={(request) => <Happened item={request} />}
           />
@@ -242,8 +246,8 @@ const gone = (id: string): OfferedGroup => ({
   automatic: false,
 });
 
-function tell(chain: readonly OfferedGroup[], tag: string | null, isDown: (id: string) => boolean) {
-  const what = tag ? `${tag} 请求` : "请求";
+function tell(chain: readonly OfferedGroup[], tag: string, isDown: (id: string) => boolean) {
+  const what = `${tag} 请求`;
   const [first, ...others] = chain;
   if (!first) return { title: `${what}没有可用分组。`, lead: "请添加分组。" };
   const up = chain.filter((group) => !isDown(group.id));
@@ -326,7 +330,7 @@ function Track({
   groups,
   work,
   counted: counting,
-  words,
+  answers,
   travel,
   label,
   onOrder,
@@ -338,7 +342,8 @@ function Track({
   work: readonly GroupWork[] | undefined;
   /** False when the counts leave out other people's requests. */
   counted: boolean;
-  words: readonly string[] | null;
+  /** Whether a model has the tag that is shown. */
+  answers: (model: string | null) => boolean;
   travel: Travel;
   label: string;
   onOrder: (ids: readonly string[]) => void;
@@ -350,7 +355,7 @@ function Track({
   const ids = chain.map((group) => group.id);
   const counted = new Map(
     work?.map((group) => {
-      const models = words ? group.models.filter((model) => covers(words, model.model ?? "")) : [group];
+      const models = group.models.filter((model) => answers(model.model));
       const sum = (field: "answered" | "failed") => models.reduce((total, model) => total + model[field], 0);
       return [group.group, { down: group.down, answered: sum("answered"), passed: sum("answered") + sum("failed") }];
     }),

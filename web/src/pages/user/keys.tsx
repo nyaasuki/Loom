@@ -4,13 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Glyph } from "@/dots/glyph.tsx";
 import { Meter } from "@/dots/meter.tsx";
-import { type Key, type OfferedGroup, queries } from "@/lib/data";
+import { type Key, type OfferedGroup, queries, type Tag } from "@/lib/data";
 import { count, when } from "@/lib/format";
 import { useLive } from "@/lib/live.ts";
 import { currentSession } from "@/lib/session.ts";
 import { Page } from "@/ui/basics";
 import { Loading, LoadError, Pages } from "@/ui/table";
-import { useGroups } from "../group-parts";
+import { useGroups, useTagOf } from "../group-parts";
 import {
   capOf,
   CreateKey,
@@ -33,7 +33,8 @@ export function UserKeys() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Key | null>(null);
   const openLine = useGo("mine");
-  const { groups } = useGroups(false);
+  const { groups, tags } = useGroups(false);
+  const tagOf = useTagOf(false);
   const { data, error } = useQuery({
     ...queries.keys({ page, userId: session?.userId }),
     placeholderData: keepPreviousData,
@@ -42,6 +43,7 @@ export function UserKeys() {
     if (!item.key) return;
     lightWay(
       item.key,
+      tagOf(item.model),
       item.steps.flatMap((step) => (step.group ? [{ id: step.group, bad: step.result !== "answered" }] : [])),
     );
     void client.invalidateQueries({ queryKey: ["keys"] });
@@ -57,7 +59,14 @@ export function UserKeys() {
       {!data && !error ? <Loading /> : null}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(360px,100%),1fr))] gap-[18px]">
         {data?.keys.map((item, index) => (
-          <KeyCard key={item.token} item={item} index={index} groups={groups} onEdit={() => setEditing(item)} />
+          <KeyCard
+            key={item.token}
+            item={item}
+            index={index}
+            groups={groups}
+            tags={tags}
+            onEdit={() => setEditing(item)}
+          />
         ))}
       </ul>
       <Pages page={page} total={total} onPage={setPage} />
@@ -71,11 +80,13 @@ function KeyCard({
   item,
   index,
   groups,
+  tags,
   onEdit,
 }: {
   item: Key;
   index: number;
   groups: readonly OfferedGroup[] | undefined;
+  tags: readonly Tag[] | undefined;
   onEdit: () => void;
 }) {
   const own = markOf(item);
@@ -115,7 +126,7 @@ function KeyCard({
         />
       )}
       <div className="-mx-2.5 mt-2 mb-3 grid gap-0.5">
-        <Ways item={item} groups={groups} scope="mine" />
+        <Ways item={item} groups={groups} tags={tags} scope="mine" />
       </div>
       <dl className="text-muted-foreground mb-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-[15px]">
         <dt>模型</dt>

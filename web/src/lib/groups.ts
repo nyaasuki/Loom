@@ -1,7 +1,7 @@
 /** Helpers for the order in which a key tries its groups. */
 import type { GroupChoice } from "./data";
 
-type Tagged = { id: string; tags: readonly string[] };
+type Serving = { id: string; tags: readonly string[]; automatic: boolean };
 
 export function move<T>(items: readonly T[], from: number, to: number): T[] {
   const item = items[from];
@@ -23,25 +23,40 @@ export function landing(rows: readonly { top: number; height: number }[], from: 
   return from + past.length;
 }
 
-/** Tags held by two or more of the chosen groups. Only those leave something to order. */
-export function sharedTags(choice: GroupChoice, groups: readonly Tagged[]): string[] {
-  const chosen = groups.filter((group) => choice.groups.includes(group.id));
-  const tags = new Set(chosen.flatMap((group) => group.tags));
-  return [...tags].filter((tag) => chosen.filter((group) => group.tags.includes(tag)).length > 1);
+/** The order in which the models of one tag try their groups. own is false while it follows the administrator's. */
+export type Lane = { tag: string; ids: readonly string[]; own: boolean };
+
+/** One lane for each tag that the groups offer. A chosen group that is gone stays, so that people see it. */
+export function lanesOf(
+  choice: GroupChoice | null,
+  groups: readonly Serving[],
+  tags: readonly { name: string }[],
+): Lane[] {
+  const automatic = groups.filter((group) => group.automatic).map((group) => group.id);
+  const offered = tags.filter(({ name }) => groups.some((group) => group.tags.includes(name)));
+  return offered.map(({ name }) => {
+    const serves = (id: string) => groups.find((group) => group.id === id)?.tags.includes(name);
+    // An order for everything says nothing about a tag that none of its groups has.
+    const general = choice?.groups?.some(serves) ? choice.groups : null;
+    const chosen = choice?.tags[name] ?? general;
+    return { tag: name, ids: (chosen ?? automatic).filter((id) => serves(id) ?? true), own: chosen !== null };
+  });
 }
 
-/** The chosen groups with this tag: first as ordered for the tag, then the others in the key's general order. */
-export function tagOrder(choice: GroupChoice, tag: string, groups: readonly Tagged[]): string[] {
-  const tagged = choice.groups.filter((id) => groups.find((group) => group.id === id)?.tags.includes(tag));
-  const own = (choice.tags[tag] ?? []).filter((id) => tagged.includes(id));
-  return [...own, ...tagged.filter((id) => !own.includes(id))];
-}
-
-/** Takes the group out of every order, and drops orders that are left empty. */
-export function without(choice: GroupChoice, id: string): GroupChoice {
-  const keep = (ids: readonly string[]) => ids.filter((other) => other !== id);
-  const tags = Object.entries(choice.tags).map(([tag, ids]) => [tag, keep(ids)] as const);
-  return { groups: keep(choice.groups), tags: Object.fromEntries(tags.filter(([, ids]) => ids.length > 0)) };
+/** Gives one tag an order of its own, or with null the administrator's again. The others stay as they are. */
+export function withLane(
+  choice: GroupChoice | null,
+  lanes: readonly Lane[],
+  tag: string,
+  ids: readonly string[] | null,
+) {
+  // An order for everything, as keys from earlier versions have, is spelled out so that one tag can leave it.
+  const before = choice?.groups
+    ? Object.fromEntries(lanes.filter((lane) => lane.own).map((lane) => [lane.tag, lane.ids]))
+    : choice?.tags ?? {};
+  const { [tag]: _, ...others } = before;
+  const tags = ids ? { ...others, [tag]: ids } : others;
+  return Object.keys(tags).length === 0 ? null : { groups: null, tags };
 }
 
 /** Splits at commas, including Chinese ones, and drops repeats. */
@@ -53,27 +68,3 @@ export const words = (text: string): string[] => [
       .filter(Boolean),
   ),
 ];
-
-/** One order of groups. tag is null for the order that holds when no tag has its own. */
-export type Lane = { tag: string | null; ids: readonly string[] };
-
-/** Every order a key has: the general one first, then one for each tag that two or more of its groups share. */
-export function lanesOf(choice: GroupChoice | null, groups: readonly (Tagged & { automatic: boolean })[]): Lane[] {
-  if (!choice) return [{ tag: null, ids: groups.filter((group) => group.automatic).map((group) => group.id) }];
-  return [
-    { tag: null, ids: choice.groups },
-    ...sharedTags(choice, groups).map((tag) => ({ tag, ids: tagOrder(choice, tag, groups) })),
-  ];
-}
-
-/** Puts a new order into one lane. A general order that loses a group loses it under every tag too. */
-export function withLane(choice: GroupChoice | null, { tag, ids }: Lane): GroupChoice {
-  const before = choice ?? { groups: [], tags: {} };
-  if (tag !== null) return { ...before, tags: { ...before.tags, [tag]: ids } };
-  const gone = before.groups.filter((id) => !ids.includes(id));
-  return { ...gone.reduce<GroupChoice>(without, before), groups: ids };
-}
-
-/** Loom finds a model's tags by these words in its name. */
-export const covers = (keywords: readonly string[], model: string) =>
-  keywords.some((word) => model.toLowerCase().includes(word.toLowerCase()));

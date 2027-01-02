@@ -62,10 +62,18 @@ const teamTab = (search: Record<string, unknown>): { tab?: TeamTab } => {
   return tab ? { tab } : {};
 };
 
+/** Which tag a key's line shows first. */
+const withTag = (search: Record<string, unknown>): { tag?: string } =>
+  typeof search.tag === "string" ? { tag: search.tag } : {};
+
 const userPages = [
   createRoute({ ...user("/"), component: lazy(() => import("./pages/user/overview"), "UserOverview") }),
   createRoute({ ...user("/keys"), component: lazy(() => import("./pages/user/keys"), "UserKeys") }),
-  createRoute({ ...user("/keys/$token"), component: lazy(() => import("./pages/user/key-line"), "UserKeyLine") }),
+  createRoute({
+    ...user("/keys/$token"),
+    validateSearch: withTag,
+    component: lazy(() => import("./pages/user/key-line"), "UserKeyLine"),
+  }),
   createRoute({
     ...user("/teams"),
     beforeLoad: () => {
@@ -81,6 +89,7 @@ const userPages = [
   }),
   createRoute({
     ...user("/teams/$id/keys/$token"),
+    validateSearch: withTag,
     component: lazy(() => import("./pages/user/teams"), "UserTeamKey"),
   }),
   createRoute({ ...user("/models"), component: lazy(() => import("./pages/user/models"), "UserModels") }),
@@ -125,6 +134,7 @@ const adminPages = [
   }),
   createRoute({
     ...page("/keys/$token"),
+    validateSearch: withTag,
     component: lazy(() => import("./pages/admin/key-line"), "AdminKeyLine"),
   }),
   createRoute({ ...page("/teams"), component: lazy(() => import("./pages/admin/teams"), "Teams") }),
@@ -135,6 +145,7 @@ const adminPages = [
   }),
   createRoute({
     ...page("/teams/$id/keys/$token"),
+    validateSearch: withTag,
     component: lazy(() => import("./pages/admin/teams"), "AdminTeamKey"),
   }),
   createRoute({ ...page("/codes"), component: lazy(() => import("./pages/admin/codes"), "Codes") }),
@@ -143,7 +154,7 @@ const adminPages = [
   createRoute({ ...page("/models"), component: lazy(() => import("./pages/admin/models"), "AdminModels") }),
   createRoute({ ...page("/routing"), component: lazy(() => import("./pages/admin/routing"), "Routing") }),
   createRoute({ ...page("/markup"), component: lazy(() => import("./pages/admin/markup"), "MarkupPage") }),
-  createRoute({ ...page("/prices"), component: lazy(() => import("./pages/admin/prices"), "Prices") }),
+  createRoute({ ...page("/models/prices"), component: lazy(() => import("./pages/admin/prices"), "Prices") }),
   createRoute({
     ...page("/logs"),
     validateSearch: forUser,
