@@ -191,6 +191,7 @@ def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
         "mode": info.get("mode"),
         "max_input_tokens": info.get("max_input_tokens"),
         "blocked": info.get("blocked") is True,
+        "paused": info.get(upstream.PAUSED) or None,
         "channel": params.get("litellm_credential_name"),
         "api_base": params.get("api_base"),
         "own_price": bool(info.get("pricing_overrides")),

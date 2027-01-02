@@ -78,7 +78,11 @@ export function Checks({
             {tiles ? null : <Glyph mark={on ? "check" : "rest"} size={14} />}
             <span className="min-w-0">
               <span className={cn("block truncate", tiles && "text-[15px] font-semibold")}>{text}</span>
-              {note ? <span className="text-muted-foreground block truncate text-[13px]">{note}</span> : null}
+              {note ? (
+                <span className={cn("block truncate text-[13px]", tiles ? "text-muted-foreground" : "opacity-70")}>
+                  {note}
+                </span>
+              ) : null}
             </span>
             {tiles ? (
               <span className={cn("text-brand absolute right-3 bottom-2.5", !on && "opacity-0")}>

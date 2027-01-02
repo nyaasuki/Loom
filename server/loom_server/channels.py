@@ -54,13 +54,22 @@ class Rules(BaseModel):
         }
 
 
-class _Settings(BaseModel):
+class Settings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     provider: str
     icon: str = ""
     enabled: bool = True
     rules: Rules = Rules()
+
+    def new_model(self, channel_id: str, name: str, target: str) -> Row:
+        """target carries the provider in front, as LiteLLM wants it."""
+        params: Final = {
+            "model": target,
+            "litellm_credential_name": channel_id,
+            **self.rules.as_patch()["litellm_params"],
+        }
+        return {"model_name": name, "litellm_params": params, "model_info": {}}
 
 
 class ChannelForm(BaseModel):
@@ -113,11 +122,10 @@ class ChannelModels(BaseModel):
     models: tuple[ChannelModel, ...] = Field(min_length=1, max_length=200)
 
 
-async def _stored() -> Mapping[str, tuple[str, _Settings]]:
+async def _stored() -> Mapping[str, tuple[str, Settings]]:
     rows: Final = await upstream.query(_CHANNELS)
     return {
-        str(row["id"]): (str(row["name"]), _Settings.model_validate(json.loads(str(row["info"]))[_INFO]))
-        for row in rows
+        str(row["id"]): (str(row["name"]), Settings.model_validate(json.loads(str(row["info"]))[_INFO])) for row in rows
     }
 
 
@@ -125,14 +133,14 @@ async def names() -> Mapping[str, str]:
     return {channel_id: name for channel_id, (name, _) in (await _stored()).items()}
 
 
-async def _find(channel_id: str) -> tuple[str, _Settings]:
+async def find(channel_id: str) -> tuple[str, Settings]:
     found: Final = (await _stored()).get(channel_id)
     if found is None:
         raise HTTPException(404, "This channel does not exist")
     return found
 
 
-async def listed(request: Request, models: Sequence[Row]) -> tuple[Row, ...]:
+async def listed(request: Request, models: Sequence[Row], follows: Mapping[str, Row]) -> tuple[Row, ...]:
     credentials: Final = (await call_as(request, "GET", "/credentials")).json()["credentials"]
     values: Final = {item["credential_name"]: item["credential_values"] for item in credentials}
     return tuple(
@@ -142,6 +150,7 @@ async def listed(request: Request, models: Sequence[Row]) -> tuple[Row, ...]:
             **settings.model_dump(),
             "address": values.get(channel_id, {}).get("api_base"),
             "key_hint": values.get(channel_id, {}).get("api_key"),
+            "follow": follows.get(channel_id),
             "models": [model for model in models if model["channel"] == channel_id],
         }
         for channel_id, (name, settings) in (await _stored()).items()
@@ -150,7 +159,7 @@ async def listed(request: Request, models: Sequence[Row]) -> tuple[Row, ...]:
 
 async def create(request: Request, form: NewChannel) -> Row:
     channel_id: Final = f"loom-{uuid.uuid4().hex[:12]}"
-    settings: Final = _Settings(provider=form.provider, icon=form.icon, rules=form.rules)
+    settings: Final = Settings(provider=form.provider, icon=form.icon, rules=form.rules)
     values: Final = {"api_key": form.key, "api_base": form.address}
     await call_as(
         request,
@@ -169,7 +178,7 @@ async def create(request: Request, form: NewChannel) -> Row:
 
 async def update(request: Request, channel_id: str, form: ChannelForm, models: Sequence[Row]) -> None:
     """Without a key the stored one stays. Saving again repairs models that an earlier failure left behind."""
-    _, before = await _find(channel_id)
+    _, before = await find(channel_id)
     settings: Final = before.model_copy(update={"icon": form.icon, "rules": form.rules})
     values: Final = {"api_key": form.key, "api_base": form.address}
     await call_as(
@@ -189,7 +198,7 @@ async def update(request: Request, channel_id: str, form: ChannelForm, models: S
 
 
 async def switch(request: Request, channel_id: str, enabled: bool) -> None:
-    name, before = await _find(channel_id)
+    name, before = await find(channel_id)
     settings: Final = before.model_copy(update={"enabled": enabled})
     await call_as(
         request,
@@ -201,7 +210,7 @@ async def switch(request: Request, channel_id: str, enabled: bool) -> None:
 
 
 async def delete(request: Request, channel_id: str, models: Sequence[Row]) -> None:
-    await _find(channel_id)
+    await find(channel_id)
     for model in _editable(channel_id, models):
         await call_as(request, "POST", "/model/delete", json={"id": model["id"]})
     await call_as(request, "DELETE", f"/credentials/{channel_id}")
@@ -210,26 +219,19 @@ async def delete(request: Request, channel_id: str, models: Sequence[Row]) -> No
 
 async def add_models(request: Request, channel_id: str, wanted: ChannelModels, models: Sequence[Row]) -> int:
     """Skips what the channel already has, so a request that stopped halfway can be sent again."""
-    _, settings = await _find(channel_id)
+    _, settings = await find(channel_id)
     present: Final = {(model["name"], model["target"]) for model in models if model["channel"] == channel_id}
     added: Final = dict.fromkeys(
         pair for item in wanted.models if (pair := (item.name, f"{settings.provider}/{item.target}")) not in present
     )
     for name, target in added:
-        params: dict[str, object] = {
-            "model": target,
-            "litellm_credential_name": channel_id,
-            **settings.rules.as_patch()["litellm_params"],
-        }
-        await call_as(
-            request, "POST", "/model/new", json={"model_name": name, "litellm_params": params, "model_info": {}}
-        )
+        await call_as(request, "POST", "/model/new", json=settings.new_model(channel_id, name, target))
     return len(added)
 
 
 async def move_model(request: Request, model: Row, channel_id: str) -> None:
     """Hands a model over to a channel. Its own key and address go, because they would win over the channel's."""
-    _, settings = await _find(channel_id)
+    _, settings = await find(channel_id)
     if model["provider"] != settings.provider:
         raise HTTPException(400, f"The channel is for {settings.provider}, and this model is for {model['provider']}")
     patch: Final = settings.rules.as_patch()

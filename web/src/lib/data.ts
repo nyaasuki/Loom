@@ -267,6 +267,8 @@ const modelSchema = z.object({
   price_key: text,
   editable: z.boolean(),
   blocked: z.boolean(),
+  /** Why automatic updates switched it off: "gone" from the provider's list, or "unpriced". */
+  paused: text,
   channel: text,
   api_base: text,
   own_price: z.boolean(),
@@ -305,6 +307,15 @@ const healthSchema = z.object({
 });
 export type Health = z.output<typeof healthSchema>["items"][number];
 
+const changesSchema = z.object({
+  added: z.array(z.string()),
+  /** The part of added that waits for a price. */
+  unpriced: z.array(z.string()),
+  paused: z.array(z.string()),
+  resumed: z.array(z.string()),
+});
+export type ModelChanges = z.output<typeof changesSchema>;
+
 const channelSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -315,6 +326,16 @@ const channelSchema = z.object({
   key_hint: text,
   rules: z.object({ priority: z.number(), weight: z.number(), rpm: num, tpm: num, timeout: num, cooldown: num }),
   models: z.array(modelSchema),
+  /** Null until automatic updates are turned on for the first time. */
+  follow: z
+    .object({
+      automatic: z.boolean(),
+      checked_at: z.string(),
+      error: z.string(),
+      changed_at: text,
+      changes: changesSchema.nullable(),
+    })
+    .nullable(),
 });
 export type Channel = z.output<typeof channelSchema>;
 export type ChannelForm = Pick<Channel, "name" | "icon" | "rules"> & { key?: string; address?: string };
@@ -1050,8 +1071,24 @@ export const actions = {
   setChannelEnabled: (id: string, enabled: boolean) =>
     request(`/loom/api/admin/channels/${id}/enabled`, anything, { method: "PUT", body: { enabled } }),
   deleteChannel: (id: string) => request(`/loom/api/admin/channels/${id}`, anything, { method: "DELETE" }),
-  addChannelModels: (id: string, models: readonly { name: string; target: string }[]) =>
-    request(`/loom/api/admin/channels/${id}/models`, anything, { method: "POST", body: { models } }),
+  addChannelModels: async (id: string, models: readonly { name: string; target: string }[]) => {
+    // Each model takes the server a moment, and a provider can offer hundreds.
+    for (let at = 0; at < models.length; at += 50)
+      await request(`/loom/api/admin/channels/${id}/models`, anything, {
+        method: "POST",
+        body: { models: models.slice(at, at + 50) },
+      });
+  },
+  /** Asks the provider, so it takes as long as the provider does. */
+  offeredModels: async (id: string) =>
+    (
+      await request(
+        `/loom/api/admin/channels/${id}/offered-models`,
+        z.object({ items: z.array(z.object({ target: z.string(), priced: z.boolean() })) }),
+      )
+    ).items,
+  followProvider: (id: string, enabled: boolean) =>
+    request(`/loom/api/admin/channels/${id}/follow`, changesSchema, { method: "PUT", body: { enabled } }),
   moveModel: (id: string, channel: string) =>
     request(`/loom/api/admin/models/${encodeURIComponent(id)}/channel`, anything, {
       method: "PUT",

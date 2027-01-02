@@ -141,6 +141,55 @@ def providers() -> frozenset[str]:
     return frozenset(str(getattr(name, "value", name)) for name in litellm.provider_list)
 
 
+async def with_price(provider: str, targets: Sequence[str]) -> frozenset[str]:
+    """Those that will show a price, and be billed for, once they are models of this provider."""
+    if provider == "ollama":
+        # LiteLLM would ask an Ollama server about each, and none of them has a price.
+        return frozenset()
+    from litellm.proxy.proxy_server import _enrich_model_info_with_litellm_data
+
+    def priced(target: str) -> bool:
+        params: Final = {"model": f"{provider}/{target}"}
+        info: Final = _enrich_model_info_with_litellm_data(
+            {"model_name": target, "litellm_params": params, "model_info": {}}
+        )["model_info"]
+        return any(info.get(name) for name in ("input_cost_per_token", "output_cost_per_token"))
+
+    return await asyncio.to_thread(lambda: frozenset(filter(priced, targets)))
+
+
+async def channel_credential(channel_id: str) -> Mapping[str, str]:
+    """The stored key and address in the clear. Read from the database, so a change in another worker counts."""
+    rows: Final = await query(
+        'SELECT credential_values::text AS values FROM "LiteLLM_CredentialsTable" WHERE credential_name = $1',
+        channel_id,
+    )
+    stored: Final = parsed(rows[0]["values"]) if rows else {}
+    return {name: decrypted(value) for name, value in stored.items() if isinstance(value, str) and value}
+
+
+def openai_address(provider: str, address: str | None) -> str | None:
+    """Where LiteLLM sends this provider's requests. None when it has no single address in OpenAI's form."""
+    import litellm
+
+    if provider == "openai":
+        return litellm.OpenAIGPTConfig.get_api_base(address)
+    try:
+        return litellm.get_llm_provider(model=f"{provider}/any", custom_llm_provider=provider, api_base=address)[3]
+    except litellm.BadRequestError:
+        return address
+
+
+async def models_by_litellm(provider: str, credential: Mapping[str, str]) -> tuple[str, ...]:
+    """For providers with a model list of their own form. LiteLLM puts the provider in front of each name."""
+    from litellm.types.utils import LlmProviders
+    from litellm.utils import ProviderConfigManager
+
+    config: Final = ProviderConfigManager.get_provider_model_info(model=None, provider=LlmProviders(provider))
+    listed: Final = await asyncio.to_thread(config.discover_models, litellm_params=dict(credential))
+    return tuple(name.removeprefix(f"{provider}/") for name in listed)
+
+
 @dataclass(frozen=True, slots=True)
 class Candidate:
     """A deployment the router could use. channel is None for a model outside any channel."""
@@ -214,6 +263,8 @@ class _Progress:
 # Keyed by LiteLLM's logging object, which one request keeps through all its retries.
 _progress: Final[WeakKeyDictionary[object, _Progress]] = WeakKeyDictionary()
 
+# Why a channel that follows its provider switched a model off. Kept in the model's info.
+PAUSED: Final = "loom_paused"
 KEY_GROUPS: Final = "loom_groups"
 KEY_MEMBER: Final = "loom_member"
 CONSOLE_TEAM: Final = "litellm-dashboard"
@@ -510,6 +561,14 @@ async def delete_user(app: FastAPI, user_id: str) -> None:
 
 async def deployments(app: FastAPI) -> Sequence[Row]:
     return (await _call_as_proxy(app, "GET", "/v1/model/info")).json()["data"]
+
+
+async def add_model(app: FastAPI, model: Row) -> None:
+    await _call_as_proxy(app, "POST", "/model/new", json=model)
+
+
+async def update_model(app: FastAPI, model_id: str, change: Row) -> None:
+    await _call_as_proxy(app, "PATCH", f"/model/{model_id}/update", json=change)
 
 
 async def check_model(app: FastAPI, model_id: str) -> str | None:

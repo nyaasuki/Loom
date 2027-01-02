@@ -16,10 +16,11 @@ import { count } from "@/lib/format";
 import { modelLines } from "@/lib/models.ts";
 import { Field, TextField } from "@/ui/basics";
 import { SheetForm } from "@/ui/dialog";
-import { Icon, IconField } from "@/ui/icon";
+import { IconField } from "@/ui/icon";
 import { iconDots, useIconDots } from "@/ui/icon-dots.ts";
 import { asLimit, limitText } from "../pickers";
 import { PlainPulse, probeText, useProbes } from "./model-parts";
+import { Upstream } from "./channel-upstream";
 import { iconOf, OTHER, providerOptions, providerText, RELAY } from "./providers.ts";
 
 /** An icon as large as the top of the sheet allows. */
@@ -255,12 +256,20 @@ function Rules({
   );
 }
 
+const pausedText = (reason: string | null) =>
+  reason === "gone"
+    ? "上游已下架，已停用"
+    : reason === "unpriced"
+      ? "没有价格，已停用。在“模型”页定价后会自动启用"
+      : "已停用";
+
 function Models({ channel }: { channel: Channel }) {
   const client = useQueryClient();
   const toast = useToast();
   const [text, setText] = useState("");
   const { probes, test, healthOf } = useProbes();
-  const wanted = modelLines(text);
+  const [picked, setPicked] = useState<readonly string[]>([]);
+  const wanted = [...picked.map((target) => ({ name: target, target })), ...modelLines(text)];
   const testing = channel.models.some((model) => probes.get(model.id)?.busy);
   return (
     <SheetForm
@@ -270,9 +279,11 @@ function Models({ channel }: { channel: Channel }) {
       onSubmit={async () => {
         await actions.addChannelModels(channel.id, wanted);
         setText("");
+        setPicked([]);
         toast(`已添加 ${count(wanted.length)} 个模型`);
       }}
     >
+      <Upstream channel={channel} picked={picked} onPick={setPicked} />
       {channel.models.length > 0 ? (
         <div>
           <div className="flex min-h-11 items-center justify-between gap-3">
@@ -299,6 +310,9 @@ function Models({ channel }: { channel: Channel }) {
                     <span className="min-w-0 flex-1">
                       <b className="block truncate font-semibold">{model.name}</b>
                       <span className="text-muted-foreground block truncate text-sm">{model.target}</span>
+                      {model.blocked ? (
+                        <span className="text-destructive block text-sm">{pausedText(model.paused)}</span>
+                      ) : null}
                     </span>
                     <Button
                       variant="secondary"
@@ -339,13 +353,10 @@ function Models({ channel }: { channel: Channel }) {
           </ul>
         </div>
       ) : (
-        <p className="text-muted-foreground flex items-center gap-3">
-          <Icon icon={channel.icon} name={channel.name} size="sm" />
-          这个渠道还没有模型。
-        </p>
+        <p className="text-muted-foreground border-t pt-4">这个渠道还没有模型。</p>
       )}
       <Field
-        label="添加模型，一行一个"
+        label="手动添加，一行一个"
         hint="用户调用的名称和供应商的不同时，写成“名称 = 供应商模型”。不同渠道用相同的名称，才能互相切换。"
       >
         {(id) => (
