@@ -10,6 +10,7 @@ from loom_server import (
     balance,
     channels,
     checks,
+    following,
     groups,
     keys,
     mail,
@@ -680,7 +681,8 @@ async def move_model(request: Request, _: Admin, model_id: str, wanted: ModelCha
 
 @router.get("/admin/channels")
 async def all_channels(request: Request, _: Admin) -> Row:
-    return {"items": await channels.listed(request, await _configured_models(request))}
+    models: Final = await _configured_models(request)
+    return {"items": await channels.listed(request, models, await following.states())}
 
 
 @router.post("/admin/channels")
@@ -705,6 +707,7 @@ async def switch_channel(
 @router.delete("/admin/channels/{channel_id}")
 async def delete_channel(request: Request, _: Admin, channel_id: channels.ChannelId) -> Row:
     await channels.delete(request, channel_id, await _configured_models(request))
+    await following.forget(channel_id)
     return {"id": channel_id}
 
 
@@ -713,6 +716,18 @@ async def add_channel_models(
     request: Request, _: Admin, channel_id: channels.ChannelId, wanted: channels.ChannelModels
 ) -> Row:
     return {"added": await channels.add_models(request, channel_id, wanted, await _configured_models(request))}
+
+
+@router.get("/admin/channels/{channel_id}/offered-models")
+async def offered_channel_models(_: Admin, channel_id: channels.ChannelId) -> Row:
+    return {"items": await following.offered(channel_id)}
+
+
+@router.put("/admin/channels/{channel_id}/follow")
+async def follow_provider(
+    request: Request, _: Admin, channel_id: channels.ChannelId, wanted: channels.ChannelSwitch
+) -> Row:
+    return await following.switch(request.app, channel_id, wanted.enabled)
 
 
 @router.get("/admin/groups")
@@ -796,6 +811,11 @@ async def price_status(request: Request, _: Admin) -> Row:
 async def sync_prices(request: Request, _: Admin) -> Row:
     result: Final = (await call_as(request, "POST", "/reload/model_cost_map")).json()
     return {"changed": await pricing.record_prices(), "models": result["models_count"]}
+
+
+@router.post("/admin/prices/official/refresh")
+async def match_official_prices(request: Request, _: Admin) -> Row:
+    return {"changed": await following.give_prices(request.app)}
 
 
 @router.put("/admin/prices/schedule")

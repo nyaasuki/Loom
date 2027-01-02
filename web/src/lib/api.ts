@@ -79,6 +79,12 @@ const translations: readonly (readonly [RegExp, string])[] = [
   [/^Stripe charged a different amount/, "Stripe 收到的金额和这笔充值不一致，没有入账。请联系管理员核对。"],
   [/^Stripe could not be reached/, "暂时连不上 Stripe，请稍后再试。"],
   [/^Stripe refused the request: /, "Stripe 拒绝了请求："],
+  [/^This provider has no list of models/, "这个供应商不提供模型列表，请在下面手动填写。"],
+  [/^The provider refused the request: /, "上游拒绝了请求："],
+  [/^The provider could not be reached: /, "连不上上游："],
+  [/^The provider's answer is not a list of models/, "上游返回的不是模型列表，请检查接口地址。"],
+  [/^The provider's list of models is empty/, "上游返回的模型列表是空的。"],
+  [/^Something went wrong in Loom/, "Loom 出错了，原因在服务器日志里。"],
 ];
 
 /** Falls back to the server's own words, which are more useful than a generic Chinese message. */

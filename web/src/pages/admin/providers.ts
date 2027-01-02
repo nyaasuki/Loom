@@ -40,6 +40,9 @@ export const providerOptions = [
 export const providerText = (code: string | null): string =>
   known.find(([other]) => other === code)?.[1] ?? code ?? "未知供应商";
 
+/** A row of the price table without the maker in front, which the name tells anyway. */
+export const officialName = (row: string) => row.slice(row.indexOf("/") + 1);
+
 export const iconOf = (choice: string): string => {
   const mark = choice === RELAY ? "newapi" : known.find(([code]) => code === choice)?.[2];
   return mark ? `brand:${mark}` : "";

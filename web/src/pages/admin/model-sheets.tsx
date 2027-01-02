@@ -13,7 +13,7 @@ import { actions, type Channel, type Health, type Model } from "@/lib/data";
 import { count, spaced, when } from "@/lib/format";
 import { Field, fieldLegend, Notice, TextField } from "@/ui/basics";
 import { FormDialog, SheetForm } from "@/ui/dialog";
-import { providerText } from "./providers.ts";
+import { officialName, providerText } from "./providers.ts";
 
 const useNameArt = (name: string): Art =>
   useCallback((area) => (name ? halftone(name, area, 4.4, "ink") : bigMark(patterns.price, area)), [name]);
@@ -24,7 +24,16 @@ const asField = (price: number | null) => (price === null ? "" : String(Number((
 type Pricing = "synced" | "own";
 type Prices = { pricing: Pricing; input: string; output: string };
 
-function PriceFields({ value, onChange }: { value: Prices; onChange: (value: Prices) => void }) {
+function PriceFields({
+  value,
+  row = null,
+  onChange,
+}: {
+  value: Prices;
+  /** The row of the price table that was matched with the model. */
+  row?: string | null;
+  onChange: (value: Prices) => void;
+}) {
   const shared = { type: "number", min: "0", step: "any", before: "$", required: true } as const;
   return (
     <fieldset>
@@ -55,7 +64,11 @@ function PriceFields({ value, onChange }: { value: Prices; onChange: (value: Pri
         </div>
       ) : null}
       <p className="text-muted-foreground mt-2 text-sm">
-        {value.pricing === "own" ? "官方价格变化时不会跟着变。" : "使用同步来的官方价格，官方没有公布时就没有价格。"}
+        {value.pricing === "own"
+          ? "官方价格变化时不会跟着变。"
+          : row
+            ? `现在按 ${officialName(row)} 的官方价计费，官方调价时跟着变。`
+            : "使用同步来的官方价格，官方没有公布时就没有价格。"}
       </p>
     </fieldset>
   );
@@ -77,8 +90,8 @@ export function CreateModel({ onClose }: { onClose: () => void }) {
       submit="添加模型"
       done="模型已添加"
       onClose={onClose}
-      onSubmit={() =>
-        actions.createModel({
+      onSubmit={async () => {
+        await actions.createModel({
           model_name: name.trim(),
           litellm_params: {
             model: target.trim(),
@@ -88,8 +101,10 @@ export function CreateModel({ onClose }: { onClose: () => void }) {
               ? { input_cost_per_token: perToken(prices.input), output_cost_per_token: perToken(prices.output) }
               : {}),
           },
-        })
-      }
+        });
+        // The model is saved either way, and the server looks again by itself.
+        await actions.matchPrices().catch(() => undefined);
+      }}
     >
       <TextField
         label="名称，用户调用时填这个"
@@ -182,9 +197,11 @@ function Rules({ model }: { model: Model }) {
     <SheetForm
       submit="保存"
       done="模型已保存"
-      onSubmit={() =>
-        actions.updateModel(model.id, {
+      onSubmit={async () => {
+        await actions.updateModel(model.id, {
           model_name: name.trim(),
+          // The price was matched with the old name, and must not stay for another model.
+          ...(model.priced_as && target.trim() !== model.target ? { model_info: { base_model: target.trim() } } : {}),
           litellm_params: {
             model: target.trim(),
             ...(apiKey ? { api_key: apiKey } : {}),
@@ -193,8 +210,10 @@ function Rules({ model }: { model: Model }) {
               ? { input_cost_per_token: perToken(prices.input), output_cost_per_token: perToken(prices.output) }
               : { input_cost_per_token: null, output_cost_per_token: null }),
           },
-        })
-      }
+        });
+        // The model is saved either way, and the server looks again by itself.
+        await actions.matchPrices().catch(() => undefined);
+      }}
       after={
         <Danger
           text="不再提供这个模型"
@@ -247,7 +266,7 @@ function Rules({ model }: { model: Model }) {
           />
         </>
       )}
-      <PriceFields value={prices} onChange={setPrices} />
+      <PriceFields value={prices} row={target.trim() === model.target ? model.priced_as : null} onChange={setPrices} />
     </SheetForm>
   );
 }
