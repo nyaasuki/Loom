@@ -1,5 +1,5 @@
 /** How long a user could wait at worst: one row per try, a dot for every few seconds, and then the backup model. */
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import { clamp, type Dot } from "@/dots/pool.ts";
 import type { Draw, Label } from "@/dots/stage.tsx";
@@ -50,7 +50,7 @@ export const waits =
       labels,
       soft: 0.4,
       tick: (pool, i, now, look) => {
-        const behind = ((now * 0.00028) % 1.25) - pool.s[i]!;
+        const behind = ((idle(now) * 0.00028) % 1.25) - pool.s[i]!;
         if (behind <= 0 || behind >= 0.06) return;
         look.r *= 1.3;
         look.c = pool.tint[i] === "blue" ? palette.blue : palette.coral;

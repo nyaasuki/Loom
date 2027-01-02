@@ -1,4 +1,4 @@
-import { field, isNarrow, type Scene } from "@/dots/field.ts";
+import { field, idle, isNarrow, type Scene } from "@/dots/field.ts";
 import type { Outline } from "@/dots/halftone.ts";
 import { palette } from "@/dots/palette.ts";
 import { clamp, type Dot, smooth } from "@/dots/pool.ts";
@@ -179,7 +179,7 @@ export function linePicture(plan: Plan, mark: Outline, nodes: readonly Node[], t
         return;
       }
       if (node.down) {
-        look.c = Math.sin(now * 0.002 + pool.s[i]! * 5) > 0.2 ? palette.coral : palette.dim;
+        look.c = Math.sin(idle(now) * 0.002 + pool.s[i]! * 5) > 0.2 ? palette.coral : palette.dim;
         look.r *= 0.8;
       }
       const hit = travel.hits.get(node.id);
@@ -195,7 +195,7 @@ export function linePicture(plan: Plan, mark: Outline, nodes: readonly Node[], t
           look.c = palette.blue;
           if (wave > 0) look.r *= 1 + wave * 0.5;
         }
-      } else if (!node.down) look.r *= 1 + 0.05 * Math.sin(now * 0.0022 - pool.s[i]! * 8 - g);
+      } else if (!node.down) look.r *= 1 + 0.05 * Math.sin(idle(now) * 0.0022 - pool.s[i]! * 8 - g);
     },
     paint: (put, now) => {
       travel.packets = travel.packets.filter((packet) => now - packet.start < (packet.end + 1.4) * 1000);

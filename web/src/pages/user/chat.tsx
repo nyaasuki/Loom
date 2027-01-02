@@ -4,7 +4,7 @@ import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { field, isNarrow } from "@/dots/field.ts";
+import { field, idle, isNarrow } from "@/dots/field.ts";
 import { Glyph } from "@/dots/glyph.tsx";
 import { halftone } from "@/dots/halftone.ts";
 import { palette } from "@/dots/palette.ts";
@@ -47,7 +47,7 @@ const nameplate =
   ({ w, h }) => ({
     dots: name ? halftone(name, box(w, h, isNarrow() ? 22 : 90), isNarrow() ? 4.4 : 6.5, "ink") : [],
     tick: (pool, i, now, look) => {
-      const wave = Math.sin(pool.toX[i]! * 0.014 - now * 0.002 + pool.toY[i]! * 0.01);
+      const wave = Math.sin(pool.toX[i]! * 0.014 - idle(now) * 0.002 + pool.toY[i]! * 0.01);
       look.r *= 1 + wave * 0.12;
       if (wave > 0.93) look.c = palette.blue;
     },

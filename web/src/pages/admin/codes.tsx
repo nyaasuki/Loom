@@ -6,7 +6,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { type Art, Danger } from "@/components/ui/sheet";
 import { useToast } from "@/components/ui/toast";
-import { field, type Scene } from "@/dots/field.ts";
+import { field, idle, type Scene } from "@/dots/field.ts";
 import { Glyph } from "@/dots/glyph.tsx";
 import { halftone } from "@/dots/halftone.ts";
 import { clamp, type Dot } from "@/dots/pool.ts";
@@ -133,7 +133,7 @@ function CodeDots({ batch }: { batch: CodeBatch }) {
       soft: 0.5,
       tick: (pool, i, now, look) => {
         if (pool.tint[i] === "blue")
-          look.r *= 1 + Math.sin(pool.toX[i]! * 0.03 + pool.toY[i]! * 0.05 - now * 0.002) * 0.1;
+          look.r *= 1 + Math.sin(pool.toX[i]! * 0.03 + pool.toY[i]! * 0.05 - idle(now) * 0.002) * 0.1;
       },
     };
   }, [w, codes, used, unused, across, gap]);

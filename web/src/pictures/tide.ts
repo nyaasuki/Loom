@@ -1,4 +1,4 @@
-import { isNarrow } from "@/dots/field.ts";
+import { idle, isNarrow } from "@/dots/field.ts";
 import { palette } from "@/dots/palette.ts";
 import type { Dot } from "@/dots/pool.ts";
 import type { Draw } from "@/dots/stage.tsx";
@@ -68,7 +68,7 @@ export const tide =
         if (pool.g[i] === focus.g) {
           look.r *= 1.14;
           if (tint === "ink") look.c = palette.blue;
-        } else if (tint === "blue") look.r *= 1 + 0.12 * Math.sin(now * 0.003 + pool.toY[i]! * 0.05);
+        } else if (tint === "blue") look.r *= 1 + 0.12 * Math.sin(idle(now) * 0.003 + pool.toY[i]! * 0.05);
       },
     };
   };

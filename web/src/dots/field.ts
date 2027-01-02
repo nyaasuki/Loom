@@ -439,6 +439,9 @@ class Field {
 
 export const field = new Field();
 
+/** The time for movement that never ends. With motion off it stands still, and so does the movement. */
+export const idle = (now: number) => (field.calm ? 0 : now);
+
 /** The distance between dots in big pictures. */
 export const cellSize = () => (window.innerWidth < 700 ? 5 : window.innerWidth < 1100 ? 7 : 8);
 export const isNarrow = () => window.innerWidth < 700;

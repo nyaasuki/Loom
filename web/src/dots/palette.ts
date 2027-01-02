@@ -20,6 +20,12 @@ export function parseHex(hex: string): Rgb | null {
   return [red ?? 0, green ?? 0, blue ?? 0];
 }
 
+export const mix = (from: Rgb, to: Rgb, share: number): Rgb => [
+  from[0] + (to[0] - from[0]) * share,
+  from[1] + (to[1] - from[1]) * share,
+  from[2] + (to[2] - from[2]) * share,
+];
+
 /** Call again after the theme changes. */
 export function readPalette(): void {
   const style = getComputedStyle(document.documentElement);
