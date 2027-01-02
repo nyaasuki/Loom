@@ -168,6 +168,7 @@ def sold(model: Row, plan: Plan) -> dict[str, object]:
     return {
         **model,
         "tag": tag.name if tag else None,
+        "off_peak": model["off_peak"] if plan.off_peak else None,
         "markup": {"factor": round(factor * markup.factor, 10), "fee": fee * markup.factor + markup.fee},
     }
 
@@ -210,9 +211,12 @@ def _offer(
     """Several channels can serve one name. The highest price is shown, so a request never costs more than that."""
     marked: Final = tuple((entry["markup"], entry) for entry in entries)
 
-    def highest(column: str) -> float | None:
-        prices: Final = (entry[column] * markup["factor"] for markup, entry in marked if entry[column] is not None)
-        return max((price * ratio for price in prices), default=None)
+    def highest(column: str, off_peak: bool = False) -> float | None:
+        costs: Final = ((markup, (entry["off_peak"] if off_peak else entry)[column]) for markup, entry in marked)
+        return max((cost * markup["factor"] * ratio for markup, cost in costs if cost is not None), default=None)
+
+    # Only hours at which every channel costs less, since any of them may answer.
+    hours: Final = set.intersection(*(set((entry["off_peak"] or {}).get("hours", ())) for _, entry in marked))
 
     return {
         "group": group_id,
@@ -220,6 +224,9 @@ def _offer(
         "input": highest("input"),
         "output": highest("output"),
         "fee": max(markup["fee"] for markup, _ in marked) * ratio,
+        "off_peak": {"input": highest("input", True), "output": highest("output", True), "hours": sorted(hours)}
+        if hours
+        else None,
     }
 
 
@@ -233,6 +240,16 @@ def listed_prices(info: Mapping[str, object]) -> dict[str, float | None]:
         return flat if flat is not None else max((step for step in steps if step is not None), default=None)
 
     return {column: price(field) for column, field in _FIELDS.items()}
+
+
+def _off_peak(info: Mapping[str, object], prices: Mapping[str, float | None]) -> dict[str, object] | None:
+    """A rate that is not lowered stays as it is. A price of an administrator's own holds at all hours."""
+    lower: Final = info.get(upstream.OFF_PEAK)
+    if not isinstance(lower, Mapping) or info.get("pricing_overrides"):
+        return None
+    hours: Final = upstream.off_peak_hours(lower)
+    rates: Final = {column: _number(lower.get(_FIELDS[column])) for column in ("input", "output")}
+    return {**{c: prices[c] if rate is None else rate for c, rate in rates.items()}, "hours": hours} if hours else None
 
 
 def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
@@ -256,6 +273,7 @@ def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
         "api_base": params.get("api_base"),
         "own_price": bool(info.get("pricing_overrides")),
         "priced": any(prices.values()),
+        "off_peak": _off_peak(info, prices),
         "tiered": info.get("input_cost_per_token") is None and bool(info.get("tiered_pricing")),
         **prices,
     }

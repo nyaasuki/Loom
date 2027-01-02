@@ -84,6 +84,7 @@ _SAFE: Final = frozenset(
         "verify_email",
         "low_balance_threshold",
         "model_check_hours",
+        "off_peak_prices",
         "notify_users",
         "model_name",
         "batch_id",

@@ -275,12 +275,16 @@ const trafficSchema = z.object({
 export type Traffic = z.output<typeof trafficSchema>;
 
 /** Prices are final. Group null stands for models that are in no channel. */
+/** Lower prices at certain hours of the week, counted in UTC from Monday at midnight. Null while they are turned off. */
+const offPeakSchema = z.object({ input: num, output: num, hours: z.array(z.number()) }).nullable();
+export type OffPeak = NonNullable<z.output<typeof offPeakSchema>>;
 const offerSchema = z.object({
   group: z.string().nullable(),
   automatic: z.boolean(),
   input: num,
   output: num,
   fee: z.number(),
+  off_peak: offPeakSchema,
 });
 export type Offer = z.output<typeof offerSchema>;
 
@@ -312,6 +316,7 @@ const modelSchema = z.object({
   channel: text,
   api_base: text,
   own_price: z.boolean(),
+  off_peak: offPeakSchema,
   priced: z.boolean(),
   input: num,
   output: num,
@@ -330,6 +335,7 @@ const settingsSchema = z.object({
   webhook_format: z.string(),
   guide: z.string(),
   model_check_hours: z.number(),
+  off_peak_prices: z.boolean(),
 });
 export type Settings = z.output<typeof settingsSchema>;
 

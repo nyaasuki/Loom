@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { Glyph } from "@/dots/glyph.tsx";
 import { halftone } from "@/dots/halftone.ts";
+import { offPeakToday } from "@/lib/off-peak.ts";
 import { cn } from "@/lib/cn.ts";
 import { actions, type Channel, type Group, type Health, queries } from "@/lib/data";
 import { count, perMillion, when } from "@/lib/format";
@@ -118,6 +119,8 @@ function Price({ row, groups }: { row: Named; groups: readonly Group[] }) {
     output: asField(base?.output ?? null),
   });
   const final = groupPrices(row, groups);
+  const lower = final.find((price) => price.lower)?.lower;
+  const note = "text-muted-foreground block text-sm font-normal";
   return (
     <SheetForm
       submit="保存"
@@ -140,7 +143,7 @@ function Price({ row, groups }: { row: Named; groups: readonly Group[] }) {
             </tr>
           </thead>
           <tbody>
-            {final.map(({ group, input, output }) => (
+            {final.map(({ group, input, output, lower }) => (
               <tr key={group.id} className="border-t">
                 <td className="py-2.5">
                   <span className="flex min-w-0 items-center gap-2.5">
@@ -148,8 +151,14 @@ function Price({ row, groups }: { row: Named; groups: readonly Group[] }) {
                     <span className="truncate">{group.name}</span>
                   </span>
                 </td>
-                <td className="py-2.5 text-right">{perMillion(input)}</td>
-                <td className="py-2.5 text-right font-semibold">{perMillion(output)}</td>
+                <td className="py-2.5 text-right">
+                  {perMillion(input)}
+                  {lower ? <span className={note}>闲时 {perMillion(lower.input)}</span> : null}
+                </td>
+                <td className="py-2.5 text-right font-semibold">
+                  {perMillion(output)}
+                  {lower ? <span className={note}>闲时 {perMillion(lower.output)}</span> : null}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -157,6 +166,7 @@ function Price({ row, groups }: { row: Named; groups: readonly Group[] }) {
       ) : (
         <p className="text-muted-foreground">不在任何分组中，用户无法调用。</p>
       )}
+      {lower ? <p className="text-muted-foreground text-sm">今天的闲时：{offPeakToday(lower.hours) || "无"}</p> : null}
     </SheetForm>
   );
 }

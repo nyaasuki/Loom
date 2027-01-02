@@ -281,7 +281,8 @@ def test_markups_by_provider_become_markups_by_tag() -> None:
 
 def test_each_group_shows_the_highest_price_of_its_channels() -> None:
     def entry(channel: str | None, price: float, **rest: object) -> dict[str, object]:
-        plain = {"name": "m", "channel": channel, "blocked": False, "markup": {"factor": 1.0, "fee": 0.0}}
+        plain = {"name": "m", "channel": channel, "blocked": False, "off_peak": None}
+        plain["markup"] = {"factor": 1.0, "fee": 0.0}
         return {**plain, "input": price, "output": price, **rest}
 
     configured = (
@@ -294,6 +295,34 @@ def test_each_group_shows_the_highest_price_of_its_channels() -> None:
     (model,) = offered_models(({"model_group": "m"}, {"model_group": "unserved"}), configured, PLAN, "u")
     offers = {offer["group"]: (offer["input"], offer["fee"]) for offer in model["offers"]}
     assert offers == {"cheap": (2, 0.25), "stable": (6, 0.75), None: (3, 0)}
+    assert all(offer["off_peak"] is None for offer in model["offers"])
+
+    # A group is cheaper only while all of its channels are.
+    both = (
+        entry("a", 1, off_peak={"input": 0.5, "output": 0.5, "hours": (1, 2)}),
+        entry("b", 2, off_peak={"input": 1, "output": 2, "hours": (2, 3)}),
+    )
+    (model,) = offered_models(({"model_group": "m"},), both, PLAN, "u")
+    assert {offer["group"]: offer["off_peak"] for offer in model["offers"]} == {
+        "cheap": {"input": 0.5, "output": 1, "hours": [2]},
+        "stable": {"input": 1.5, "output": 3, "hours": [2, 3]},
+    }
+
+
+def test_cheaper_hours_are_those_litellm_bills_by() -> None:
+    lower = {
+        "input_cost_per_token": 1e-6,
+        "hours_utc": ["22:00-02:00"],
+        "windows": [{"hours_utc": "00:00-00:00", "weekdays": [7]}],
+    }
+    info = {"input_cost_per_token": 2e-6, "output_cost_per_token": 4e-6, "off_peak_pricing": lower}
+    found = configured_model({"model_name": "m", "model_info": info})["off_peak"]
+    assert (found["input"], found["output"]) == (1e-6, 4e-6)
+    assert set(found["hours"]) == {d * 24 + h for d in range(7) for h in (0, 1, 22, 23)} | {
+        6 * 24 + h for h in range(24)
+    }
+    own = {**info, "pricing_overrides": {"input_cost_per_token": 2e-6}}
+    assert configured_model({"model_name": "m", "model_info": own})["off_peak"] is None
 
 
 @pytest.mark.parametrize(

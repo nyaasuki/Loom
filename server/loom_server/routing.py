@@ -35,7 +35,9 @@ _READ_TAGS: Final = """
 SELECT name, icon, to_jsonb(keywords)::text AS keywords, percentage, fixed_amount
 FROM loom.group_tag ORDER BY position, created_at, name
 """
-_READ_OTHER: Final = "SELECT value::text AS value FROM loom.setting WHERE key = 'other_markup'"
+_READ_SETTINGS: Final = """
+SELECT key, value::text AS value FROM loom.setting WHERE key IN ('other_markup', 'off_peak_prices')
+"""
 _READ_ACCESS: Final = "SELECT user_id, group_id, allowed FROM loom.group_access"
 _READ_ADMINS: Final = """SELECT user_id FROM "LiteLLM_UserTable" WHERE user_role = 'proxy_admin'"""
 
@@ -113,6 +115,8 @@ class Plan:
     channels: Mapping[str, bool] = field(default_factory=dict)
     tags: tuple[Tag, ...] = ()
     other: Markup = Markup()
+    # Whether users get what a provider takes off at certain hours.
+    off_peak: bool = False
     access: Mapping[tuple[str, str], bool] = field(default_factory=dict)
     admins: frozenset[str] = frozenset()
     offers: Mapping[str | None, frozenset[str]] = field(default_factory=dict)
@@ -308,7 +312,7 @@ async def reread() -> None:
     groups: Final = await upstream.query(_READ_GROUPS)
     channels: Final = await upstream.query(_READ_CHANNELS)
     tags: Final = await upstream.query(_READ_TAGS)
-    other: Final = await upstream.query(_READ_OTHER)
+    settings: Final = {str(row["key"]): json.loads(str(row["value"])) for row in await upstream.query(_READ_SETTINGS)}
     access: Final = await upstream.query(_READ_ACCESS)
     admins: Final = await upstream.query(_READ_ADMINS)
     held: Final = upstream.models_by_channel()
@@ -324,7 +328,8 @@ async def reread() -> None:
             )
             for row in tags
         ),
-        other=added(**json.loads(str(other[0]["value"]))) if other else Markup(),
+        other=added(**settings.get("other_markup", {"percentage": 0, "fixed_amount": 0})),
+        off_peak=settings.get("off_peak_prices") is True,
         access={(str(row["user_id"]), str(row["group_id"])): bool(row["allowed"]) for row in access},
         admins=frozenset(str(row["user_id"]) for row in admins),
         offers={channel: frozenset(names) for channel, names in held.items()},
@@ -376,6 +381,10 @@ def trail(
 def added_to(model: str) -> tuple[float, float]:
     markup: Final = _latest.markup(model)
     return markup.factor, markup.fee
+
+
+def off_peak() -> bool:
+    return _latest.off_peak
 
 
 def highest(asked: Asked, model: str, channels: Sequence[str | None]) -> float:
