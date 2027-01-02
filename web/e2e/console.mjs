@@ -663,6 +663,14 @@ async function seePages(admin, user, key) {
     ["user-account", "/account"],
   ])
     await visit(user, name, path);
+  await visit(user, "user-guide", "/guide");
+  for (const [tool, text] of [
+    ["Google SDK", "generate_content"],
+    ["决策模型", "/v1/systemone"],
+  ]) {
+    await user.getByRole("radio", { name: tool }).click();
+    await user.locator("pre", { hasText: text }).first().waitFor();
+  }
   await user.goto(`${url}/loom/admin`);
   await user.waitForURL("**/loom/");
 

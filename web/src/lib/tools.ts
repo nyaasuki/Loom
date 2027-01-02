@@ -8,6 +8,8 @@ export const tools: readonly {
   id: string;
   name: string;
   note: string;
+  /** Decision models answer questions instead of talking, so their examples need one of them. */
+  decides?: boolean;
   snippets: (values: Values) => readonly Snippet[];
 }[] = [
   {
@@ -117,6 +119,56 @@ const answer = await client.chat.completions.create({
   messages: [{ role: "user", content: "你好" }],
 });
 console.log(answer.choices[0].message.content);`,
+      },
+    ],
+  },
+  {
+    id: "google",
+    name: "Google SDK",
+    note: "用谷歌官方的库，只改地址和密钥。不是谷歌的模型也能这样调用。",
+    snippets: ({ root, model }) => [
+      {
+        file: "main.py",
+        text: `from google import genai
+
+client = genai.Client(api_key="${KEY}", http_options={"base_url": "${root}"})
+answer = client.models.generate_content(model="${model}", contents="你好")
+print(answer.text)`,
+      },
+      {
+        file: "main.mjs",
+        text: `import { GoogleGenAI } from "@google/genai";
+
+const client = new GoogleGenAI({ apiKey: "${KEY}", httpOptions: { baseUrl: "${root}" } });
+const answer = await client.models.generateContent({ model: "${model}", contents: "你好" });
+console.log(answer.text);`,
+      },
+    ],
+  },
+  {
+    id: "decisions",
+    name: "决策模型",
+    note: "决策模型不聊天，只回答是非、单选和打分题，并给出概率。Python 用 typesafe-sdk 这个库。",
+    decides: true,
+    snippets: ({ root, model }) => [
+      {
+        file: "终端",
+        text: `curl ${root}/v1/systemone \\
+  -H "Authorization: Bearer ${KEY}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model": "${model}", "state": "我的订单三周还没到",
+       "questions": {"complaint": {"type": "noul", "instructions": "这是投诉吗？"}}}'`,
+      },
+      {
+        file: "main.py",
+        text: `from typesafe_sdk import Noul, TypeSafeClient
+
+client = TypeSafeClient(api_key="${KEY}", base_url="${root}", model="${model}")
+answer = client.system_one(
+    state="我的订单三周还没到",
+    questions={"complaint": Noul(instructions="这是投诉吗？")},
+)
+print(answer.answers["complaint"].noul)`,
       },
     ],
   },

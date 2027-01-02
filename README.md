@@ -38,6 +38,7 @@ Loom 是一个可以自己部署的大模型 API 网关。它用 [LiteLLM](https
 - 打开密钥的“线路”，看请求先走哪个分组、失败后换到哪里，拖动图标就能换顺序
 - 查看可用模型，以及它们在各个分组里的价格
 - 在网页里和模型对话，直接测试效果
+- 用 OpenAI、Anthropic 或 Google 的官方库接入，也能调用决策模型，“接入说明”里有现成的设置
 
 **余额控制**
 
@@ -90,6 +91,12 @@ docker compose -f deploy/docker-compose.yml up -d --build
 - 模型的回答内容不会改动，所以模型自己仍可能说出供应商。
 
 `deploy/proxy.yaml` 里的 `enable_weighted_failover` 和 `optional_pre_call_checks` 是渠道切换和限速需要的，请不要去掉。
+
+## 谷歌接口和决策模型
+
+- 谷歌官方库把地址换成 Loom 就能用，对话、流式、计算 token 和模型列表都支持。向量等其他谷歌接口还没有。
+- 决策模型（例如 Liquid AI 的 d1）用 `/v1/systemone` 或 `/v1/decisions` 调用，支持是非、单选和打分题。其他题型要等 LiteLLM 支持。
+- LiteLLM 还没有内置 Liquid。可以用 OpenRouter 渠道，模型填 `liquid/d1.3`；也可以新建供应商为 `typesafe` 的渠道直连，地址填 `https://api.liquid.ai/decisions`，并给模型单独定价，否则按 0 收费。
 
 ## 自助注册
 

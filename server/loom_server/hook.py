@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Final
 
-from loom_server import failures, jobs, operations, privacy, routing
+from loom_server import failures, google, jobs, operations, privacy, routing
 from loom_server.console import mount_console
 from loom_server.migrate import migrate
 from loom_server.routes import router
@@ -26,6 +26,7 @@ async def install() -> None:
     mount_console(app)
     privacy.hide_sources(app)
     operations.record(app)
+    google.accept(app)
     route_by_group(routing.pick, routing.permits, routing.trail, failures.kind_of, failures.tell)
     charge_by_group(routing.charge, routing.trail, routing.highest_ratio)
     refuse_used_up_teams()
