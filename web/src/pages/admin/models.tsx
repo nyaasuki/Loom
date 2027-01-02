@@ -186,7 +186,7 @@ function ModelRow({
             <span className="text-muted-foreground block truncate text-sm">
               {model.own_price ? "单独定价" : "跟随同步"}
               {marked
-                ? `，加价后 ${model.input === null ? "" : perMillion(model.input * factor)}${
+                ? `，${factor < 1 ? "降价" : "加价"}后 ${model.input === null ? "" : perMillion(model.input * factor)}${
                     model.output === null ? "" : ` 和 ${perMillion(model.output * factor)}`
                   }${fee > 0 ? `，每次加 ${money(fee)}` : ""}`
                 : ""}

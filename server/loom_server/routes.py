@@ -820,6 +820,12 @@ async def schedule_prices(request: Request, _: Admin, schedule: PriceSchedule) -
     return (await call_as(request, "POST", "/schedule/model_cost_map_reload", params={"hours": schedule.hours})).json()
 
 
+@router.put("/admin/markup")
+async def save_markup(_: Admin, margins: dict[str, pricing.Margin]) -> Row:
+    await pricing.save_margins(margins)
+    return {"saved": True}
+
+
 @router.get("/admin/prices/changes")
 async def price_changes(
     request: Request, _: Admin, scope: Literal["mine", "all"] = "mine", page: Page = 1, page_size: PageSize = 20

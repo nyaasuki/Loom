@@ -163,8 +163,11 @@ export function GroupSheet({
           />
         </div>
         <p className="text-muted-foreground mt-1 text-sm">
-          官方价 $1 的请求，{marked === 1 ? "" : `先加价 ${Number(((marked - 1) * 100).toFixed(2))}%，`}用户付{" "}
-          {money(marked * times)}。
+          官方价 $1 的请求，
+          {marked === 1
+            ? ""
+            : `先${marked > 1 ? "加价" : "降价"} ${Number((Math.abs(marked - 1) * 100).toFixed(2))}%，`}
+          用户付 {money(marked * times)}。
         </p>
       </fieldset>
       {ratio !== "" && times === 0 ? <Notice tone="warn">倍率是 0，用户使用这个分组完全免费。</Notice> : null}

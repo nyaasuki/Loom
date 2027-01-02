@@ -8,6 +8,7 @@ export function Slider({
   value,
   min,
   max,
+  from = min,
   step,
   label,
   disabled,
@@ -17,12 +18,16 @@ export function Slider({
   value: number;
   min: number;
   max: number;
+  /** Where the coloured part starts, for a value that goes both ways. */
+  from?: number;
   step: number;
   label: string;
   disabled?: boolean;
   className?: string;
   onChange: (value: number) => void;
 }) {
+  const at = (amount: number) => (100 * (Math.min(max, Math.max(min, amount)) - min)) / (max - min);
+  const [low, high] = [Math.min(at(from), at(value)), Math.max(at(from), at(value))];
   return (
     <Root.Root
       data-slot="slider"
@@ -40,7 +45,8 @@ export function Slider({
       <Root.Track
         className={cn("relative grow bg-[radial-gradient(circle,var(--faint)_1.5px,transparent_1.9px)]", string)}
       >
-        <Root.Range
+        <span
+          style={{ left: `${low}%`, right: `${100 - high}%` }}
           className={cn("absolute bg-[radial-gradient(circle,var(--brand)_2.3px,transparent_2.7px)]", string)}
         />
       </Root.Track>
