@@ -30,31 +30,31 @@ type View = (typeof views)[number][0];
 function tellBalance(balance: Balance, threshold: number, week: number | null): Telling {
   if (!balance.limited || balance.available === null)
     return {
-      title: "你的额度不限。",
-      lead: week === null ? "花费照样记账。" : `最近 7 天花了 ${money(week)}，照样记账。`,
+      title: "不限额度。",
+      lead: week === null ? "" : `最近 7 天花费 ${money(week)}。`,
       label: "额度不限",
       draw: endless,
     };
   const left = money(Math.max(0, balance.available));
   const title = (
     <>
-      你还有 <Rolling>{left}</Rolling>。
+      可用余额 <Rolling>{left}</Rolling>。
     </>
   );
   if (balance.available <= 0)
     return {
-      title: "你的余额用完了。",
-      lead: "新的请求会被拒绝。请使用兑换码，或联系管理员充值。",
+      title: "余额已用完。",
+      lead: "请求会被拒绝，请充值。",
       label: "可用余额 $0",
       draw: figure("$0.00", "coral"),
     };
   const days = week ? Math.round(balance.available / (week / 7)) : null;
   const lead =
     balance.available < threshold
-      ? `已经低于 ${money(threshold)} 的提醒线，用完后请求会被拒绝。`
+      ? `低于提醒线 ${money(threshold)}，用完后请求会被拒绝。`
       : days === null
         ? "最近 7 天没有花费。"
-        : `按最近 7 天的用量，大约还能用 ${days > 999 ? "999 天以上" : `${Math.max(1, days)} 天`}。`;
+        : `按近 7 天用量，约可用 ${days > 999 ? "999 天以上" : `${Math.max(1, days)} 天`}。`;
   return {
     title,
     lead,
@@ -80,7 +80,7 @@ export function UserOverview() {
   );
   const telling: Telling =
     view === "balance"
-      ? ownTelling ?? { title: "你的余额。", lead: "正在读取。", label: "正在读取余额", draw: null }
+      ? ownTelling ?? { title: "余额。", lead: "正在读取。", label: "正在读取余额", draw: null }
       : spend.telling;
   const items = useLive("mine", 6, () => {
     const stage = document.querySelector("[data-slot=stage]");
@@ -131,7 +131,7 @@ export function UserOverview() {
         </div>
       ) : null}
       <div className="grid gap-5 lg:grid-cols-2">
-        <Panel title="最近 7 天花在哪些模型上">
+        <Panel title="最近 7 天的模型花费">
           <ModelShares models={models} />
         </Panel>
         <Panel
@@ -144,7 +144,7 @@ export function UserOverview() {
         >
           <LiveList
             items={items}
-            empty="最近一天没有请求。用你的密钥调用一次模型，几秒后就会出现在这里。"
+            empty="最近一天没有请求。"
             lead={(item) => <Way item={item} groups={groups} named={false} />}
             title={(item) => <b className="font-semibold">{item.model ?? "未知模型"}</b>}
           />
@@ -156,7 +156,7 @@ export function UserOverview() {
 }
 
 function ModelShares({ models }: { models: readonly Ranked[] | undefined }) {
-  if (!models) return <p className="text-muted-foreground py-4">正在读取花费。</p>;
+  if (!models) return <p className="text-muted-foreground py-4">正在读取。</p>;
   if (models.length === 0) return <p className="text-muted-foreground border-t py-5">最近 7 天没有请求。</p>;
   const top = models[0]?.spend || 1;
   return (

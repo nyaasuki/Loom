@@ -39,9 +39,9 @@ function useGroupArt(icon: string, name: string, ratio: number): Art {
 }
 
 const switches = [
-  ["enabled", "启用", "停用后，选了它的密钥会走下一个分组"],
-  ["selectable", "允许用户选择", "可以在“用户”里给个别人例外"],
-  ["automatic", "参与自动", "密钥没有选分组时，也会用到它"],
+  ["enabled", "启用", "停用后，密钥改用下一个分组"],
+  ["selectable", "允许用户选择", "可在“用户”中单独设置"],
+  ["automatic", "参与自动", "用于未指定分组的密钥"],
 ] as const;
 
 export function GroupSheet({
@@ -111,9 +111,9 @@ export function GroupSheet({
       after={
         group ? (
           <Danger
-            text="不再使用这个分组"
+            text="删除分组"
             action="删除分组"
-            question="选了它的密钥会改走下一个分组，没有下一个就无法调用。"
+            question="密钥改用下一个分组，没有则无法调用。"
             onConfirm={async () => {
               await actions.deleteGroup(group.id);
               await client.invalidateQueries();
@@ -124,7 +124,7 @@ export function GroupSheet({
       }
     >
       <TextField
-        label="名称，用户能看到"
+        label="名称（用户可见）"
         placeholder="例如：Claude 实惠"
         required
         maxLength={60}
@@ -132,7 +132,7 @@ export function GroupSheet({
         onChange={(event) => setName(event.target.value)}
       />
       <TextField
-        label="说明，用户选分组时能看到"
+        label="说明（用户可见）"
         placeholder="例如：便宜，高峰期可能排队"
         maxLength={300}
         value={note}
@@ -170,7 +170,7 @@ export function GroupSheet({
           用户付 {money(marked * times)}。
         </p>
       </fieldset>
-      {ratio !== "" && times === 0 ? <Notice tone="warn">倍率是 0，用户使用这个分组完全免费。</Notice> : null}
+      {ratio !== "" && times === 0 ? <Notice tone="warn">倍率为 0，此分组免费。</Notice> : null}
       <fieldset>
         <legend className={fieldLegend}>标签</legend>
         {options.length > 0 ? (
@@ -195,11 +195,11 @@ export function GroupSheet({
       </fieldset>
       <fieldset>
         <legend className={fieldLegend}>
-          包含哪些渠道，用户看不到{behind.length > 0 ? `。已选 ${count(behind.length)} 个` : ""}
+          渠道（仅管理员可见）{behind.length > 0 ? `，已选 ${count(behind.length)} 个` : ""}
         </legend>
         {channels.length > 0 ? (
           <Checks
-            label="包含哪些渠道"
+            label="渠道"
             values={behind}
             options={channels.map((channel) => ({
               value: channel.id,
@@ -210,7 +210,7 @@ export function GroupSheet({
             onChange={setBehind}
           />
         ) : (
-          <p className="text-muted-foreground">还没有渠道，可以先保存，以后再选。</p>
+          <p className="text-muted-foreground">还没有渠道。</p>
         )}
       </fieldset>
       <div>

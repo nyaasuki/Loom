@@ -51,8 +51,8 @@ const tabs = teamTabs.map((tab) => [tab, tabNames[tab]] as const);
 
 export const roleNames: Record<TeamRole, string> = { manager: "管理者", member: "成员" };
 const roleOptions = [
-  { value: "member", text: "成员，只管自己的密钥" },
-  { value: "manager", text: "管理者，管成员和全部密钥" },
+  { value: "member", text: "成员（管理自己的密钥）" },
+  { value: "manager", text: "管理者（管理成员和全部密钥）" },
 ] as const;
 
 export const teamMark = (team: Pick<Team, "id" | "name">) => shapeOf(team.name + team.id);
@@ -99,7 +99,7 @@ export function TeamPage({
       </div>
       {team.blocked ? (
         <div className="pt-6">
-          <Notice tone="bad">这个团队已经停用，它的密钥发出的请求都会被拒绝。</Notice>
+          <Notice tone="bad">团队已停用，团队密钥的请求会被拒绝。</Notice>
         </div>
       ) : null}
       {tab === "keys" ? <Keys team={team} scope={scope} /> : null}
@@ -114,24 +114,24 @@ export function TeamPage({
 }
 
 function tell(team: TeamDetail) {
-  const people = `${count(team.member_count)} 个人、${count(team.key_count)} 个密钥`;
+  const people = `${count(team.member_count)} 位成员，${count(team.key_count)} 个密钥`;
   if (team.available === null)
-    return { title: "团队不限额度。", lead: `${people}一起用，花费照样记账。`, label: "不限额度", draw: endless };
+    return { title: "团队不限额度。", lead: `${people}。`, label: "不限额度", draw: endless };
   const left = money(Math.max(0, team.available));
   if (team.available <= 0)
     return {
-      title: team.full ? "团队余额用完了。" : "团队还没有余额。",
-      lead: currentSession()?.isAdmin ? "充值以后，团队的密钥才能用。" : "团队的密钥暂时不能用，请联系管理员充值。",
+      title: team.full ? "团队余额已用完。" : "团队还没有余额。",
+      lead: currentSession()?.isAdmin ? "充值前团队密钥不可用。" : "团队密钥不可用，请联系管理员充值。",
       label: "团队余额 $0",
       draw: figure("$0.00", "coral"),
     };
   return {
     title: (
       <>
-        团队还有 <Rolling>{left}</Rolling>。
+        团队余额 <Rolling>{left}</Rolling>。
       </>
     ),
-    lead: `${people}一起用，不动个人余额。`,
+    lead: `${people}。`,
     label: `团队余额 ${left}`,
     draw: figure(left),
   };
@@ -165,11 +165,7 @@ function Keys({ team, scope }: { team: TeamDetail; scope: Scope }) {
       <div>
         {error ? <LoadError error={error} /> : null}
         {!keys && !error ? <Loading /> : null}
-        {keys?.length === 0 ? (
-          <p className="text-muted-foreground border-t py-10">
-            {team.manager ? "还没有团队密钥。" : "你还没有为团队建密钥。"}新建一个，花的就是团队余额。
-          </p>
-        ) : null}
+        {keys?.length === 0 ? <p className="text-muted-foreground border-t py-10">还没有团队密钥。</p> : null}
         <ul>
           {keys?.map((item, index) => (
             <KeyRow
@@ -191,7 +187,7 @@ function Keys({ team, scope }: { team: TeamDetail; scope: Scope }) {
       <Panel title={team.manager ? "团队最近的请求" : "你为团队发出的请求"}>
         <LiveList
           items={items}
-          empty="最近一天没有请求。用团队密钥调用一次模型，几秒后就会出现在这里。"
+          empty="最近一天没有请求。"
           lead={(item) => <Way item={item} groups={groups} named={false} />}
           title={(item) => (
             <>
@@ -227,10 +223,8 @@ function Members({ team, onLeft }: { team: TeamDetail; onLeft: () => void }) {
         : figure(String(team.members.length), team.members.length > 0 ? "ink" : "soft"),
     [spenders, team.members.length],
   );
-  const title = team.members.length > 0 ? `团队里有 ${count(team.members.length)} 个人。` : "团队里还没有人。";
-  const lead = top
-    ? `现有密钥里，${nameOf(top)} 花得最多，${money(top.spend)}。`
-    : "加入的人可以为团队建密钥，花团队的余额。";
+  const title = team.members.length > 0 ? `${count(team.members.length)} 位成员。` : "还没有成员。";
+  const lead = top ? `${nameOf(top)} 花费最高，${money(top.spend)}。` : undefined;
   return (
     <Page
       title={title}
@@ -353,8 +347,8 @@ function AddMember({ team, onClose }: { team: TeamDetail; onClose: () => void })
       <TextField
         label="邮箱"
         type="email"
-        placeholder="对方注册时用的邮箱"
-        hint="对方要先注册 Loom。"
+        placeholder="注册邮箱"
+        hint="对方需已注册。"
         autoComplete="off"
         required
         value={email}

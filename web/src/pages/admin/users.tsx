@@ -44,12 +44,12 @@ export function Users() {
     });
   return (
     <Page
-      title={overview ? `${count(overview.users)} 位用户，一共还有 ${money(overview.available)}。` : "用户与余额。"}
+      title={overview ? `${count(overview.users)} 位用户，可用余额 ${money(overview.available)}。` : "用户与余额。"}
       lead={
         overview
           ? overview.low_balance_users > 0
-            ? `${count(overview.low_balance_users)} 位的余额不足。`
-            : "大家的余额都够用。"
+            ? `${count(overview.low_balance_users)} 位余额不足。`
+            : undefined
           : "正在读取。"
       }
       actions={
@@ -113,7 +113,7 @@ export function Users() {
           </ul>
           {data.items.length === 0 ? (
             <p className="text-muted-foreground border-t py-10">
-              {needle || show !== "all" ? "没有符合条件的用户。" : "还没有用户。新建一个，再给他充值。"}
+              {needle || show !== "all" ? "没有符合条件的用户。" : "还没有用户。"}
             </p>
           ) : null}
           <Pages page={page} total={data.total} onPage={setPage} />

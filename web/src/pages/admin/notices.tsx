@@ -28,7 +28,7 @@ const formats = [
   { value: "dingtalk", text: "钉钉机器人" },
   { value: "wecom", text: "企业微信机器人" },
   { value: "slack", text: "Slack" },
-  { value: "json", text: "自己的程序（JSON）" },
+  { value: "json", text: "自定义（JSON）" },
 ] as const;
 
 export function Notices() {
@@ -42,20 +42,20 @@ export function Notices() {
     return post("coin", [
       {
         mark: "me",
-        name: "用户自己",
-        note: !on ? "还没有发信邮箱" : notify_users ? "发到注册邮箱" : "没有开启",
+        name: "用户",
+        note: !on ? "未设置发信邮箱" : notify_users ? "注册邮箱" : "未开启",
         on: on && notify_users,
       },
       {
         mark: "mail",
         name: "管理员邮箱",
-        note: !on ? "还没有发信邮箱" : notify_emails.length > 0 ? `${notify_emails.length} 个地址` : "没有填写",
+        note: !on ? "未设置发信邮箱" : notify_emails.length > 0 ? `${notify_emails.length} 个地址` : "未设置",
         on: on && notify_emails.length > 0,
       },
       {
         mark: "talk",
         name: "群聊",
-        note: webhook_url ? formats.find(({ value }) => value === webhook_format)?.text : "没有填写",
+        note: webhook_url ? formats.find(({ value }) => value === webhook_format)?.text : "未设置",
         on: webhook_url !== "",
       },
     ]);
@@ -71,29 +71,29 @@ export function Notices() {
     mail.data.configured && now.notify_users ? "用户" : null,
     (mail.data.configured && now.notify_emails.length > 0) || now.webhook_url ? "管理员" : null,
   ].filter(Boolean);
-  const title = told.length > 0 ? `余额不足时，会告诉${told.join("和")}。` : "余额不足时，现在没有人会知道。";
-  const lead = `低于 ${money(now.low_balance_threshold)} 提醒一次，用完再提醒一次。`;
+  const title = told.length > 0 ? `余额不足时通知${told.join("和")}。` : "余额不足通知未开启。";
+  const lead = told.length > 0 ? `低于 ${money(now.low_balance_threshold)} 和用完时各通知一次。` : "";
   return (
     <Page title={title} lead={lead}>
       <Stage label={`${title}${lead}`} draw={draw} className="h-[clamp(230px,32vh,300px)]" />
       <div>
         <SiteAddress key={now.site_url} saved={now.site_url} />
         <MailPart key={JSON.stringify(mail.data)} saved={mail.data} />
-        <Part title="注册验证邮箱" text="新用户要先填邮件里的验证码，才能注册。">
+        <Part title="注册验证邮箱">
           <Toggle
             field="verify_email"
             on={now.verify_email}
             disabled={!mail.data.configured || !now.site_url}
             label="注册时验证邮箱"
-            hint={mail.data.configured && now.site_url ? "验证码 10 分钟有效" : "先填好站点网址和发信邮箱"}
+            hint={mail.data.configured && now.site_url ? undefined : "需先设置站点网址和发信邮箱"}
           />
         </Part>
-        <Part title="提醒用户" text="用户可以在账户页关掉自己的提醒。">
+        <Part title="提醒用户">
           <Toggle
             field="notify_users"
             on={now.notify_users}
             label="余额不足时给用户发邮件"
-            hint={mail.data.configured ? "发到他们的注册邮箱" : "要先设置发信邮箱"}
+            hint={mail.data.configured ? undefined : "需先设置发信邮箱"}
           />
         </Part>
         <EmailsPart key={now.notify_emails.join()} saved={now.notify_emails} />
@@ -128,7 +128,7 @@ function Toggle({
   field: "verify_email" | "notify_users";
   on: boolean;
   label: string;
-  hint: string;
+  hint: string | undefined;
   disabled?: boolean;
 }) {
   const save = useSave(on ? "已关闭" : "已开启");
@@ -136,7 +136,7 @@ function Toggle({
     <label className="flex max-w-md items-center justify-between gap-4">
       <span className="leading-snug">
         {label}
-        <span className="text-muted-foreground block text-sm">{hint}</span>
+        {hint ? <span className="text-muted-foreground block text-sm">{hint}</span> : null}
       </span>
       <Switch
         aria-label={label}
@@ -173,15 +173,15 @@ function MailPart({ saved }: { saved: MailSettings }) {
       }),
     onSuccess: async () => {
       await client.invalidateQueries();
-      toast("发信邮箱已保存，发一封试试");
+      toast("发信邮箱已保存");
     },
   });
   return (
-    <Part title="发信邮箱" text="找回密码、邮箱验证码和余额提醒都从这里发出。">
+    <Part title="发信邮箱">
       <div className="flex max-w-[640px] flex-col gap-6">
         {saved.failure && saved.failed_at ? (
           <Notice tone="bad">
-            {when(saved.failed_at)} 有一封没发出去：{saved.failure}
+            {when(saved.failed_at)} 发送失败：{saved.failure}
           </Notice>
         ) : null}
         <form
@@ -225,7 +225,7 @@ function MailPart({ saved }: { saved: MailSettings }) {
           <div className="grid gap-4 sm:grid-cols-2">
             <TextField
               label="账号"
-              placeholder="一般是完整的邮箱地址"
+              placeholder="完整邮箱地址"
               autoComplete="off"
               value={username}
               onChange={(event) => {
@@ -238,9 +238,9 @@ function MailPart({ saved }: { saved: MailSettings }) {
               label="密码或授权码"
               type="password"
               autoComplete="new-password"
-              placeholder={saved.has_password && !moved ? "不改就留空" : ""}
+              placeholder={saved.has_password && !moved ? "留空则不修改" : ""}
               required={moved}
-              hint={moved ? "换了服务器或账号，要重新填写。" : "多数邮箱要用授权码，不是登录密码。"}
+              hint={moved ? "服务器或账号已更改，请重新填写。" : undefined}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
@@ -258,7 +258,7 @@ function MailPart({ saved }: { saved: MailSettings }) {
               onChange={(event) => setName(event.target.value)}
             />
           </div>
-          {security === "none" ? <Notice tone="warn">不加密时，密码和邮件内容会明文传输。</Notice> : null}
+          {security === "none" ? <Notice tone="warn">密码和邮件内容将明文传输。</Notice> : null}
           {save.error ? <Notice tone="bad">{save.error.message}</Notice> : null}
           <div className="flex items-center gap-2">
             <Button type="submit" busy={save.isPending}>
@@ -300,7 +300,7 @@ function MailTest() {
         test.mutate();
       }}
     >
-      <Field label="发一封测试邮件到">
+      <Field label="测试收件地址">
         {(id) => (
           <div className="flex gap-2.5">
             <Input
@@ -318,7 +318,7 @@ function MailTest() {
         )}
       </Field>
       {test.error ? <Notice tone="bad">{test.error.message}</Notice> : null}
-      {test.isSuccess ? <Notice tone="good">邮件服务器收下了，去收件箱看看。</Notice> : null}
+      {test.isSuccess ? <Notice tone="good">测试邮件已发送。</Notice> : null}
     </form>
   );
 }
@@ -331,7 +331,7 @@ function EmailsPart({ saved }: { saved: readonly string[] }) {
   const emails = split(text);
   const wrong = emails.find((email) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email));
   return (
-    <Part title="管理员邮箱" text="任何用户或团队的余额不足时，也给这些地址发一封。">
+    <Part title="管理员邮箱" text="用户或团队余额不足时通知管理员邮箱。">
       <form
         className="flex max-w-md flex-col gap-3"
         onSubmit={(event) => {
@@ -339,7 +339,7 @@ function EmailsPart({ saved }: { saved: readonly string[] }) {
           save.mutate({ notify_emails: emails });
         }}
       >
-        <Field label="邮箱，一行一个，最多 20 个" error={wrong ? `“${wrong}”不是完整的邮箱。` : null}>
+        <Field label="邮箱（每行一个，最多 20 个）" error={wrong ? `“${wrong}”格式不正确。` : null}>
           {(id) => (
             <Textarea
               id={id}
@@ -365,11 +365,11 @@ function EmailsPart({ saved }: { saved: readonly string[] }) {
 function WebhookPart({ saved }: { saved: Settings }) {
   const [url, setUrl] = useState(saved.webhook_url);
   const [format, setFormat] = useState(saved.webhook_url ? saved.webhook_format : "feishu");
-  const save = useSave(url.trim() ? "群聊通知已保存，发一条试试" : "群聊通知已关闭");
+  const save = useSave(url.trim() ? "群聊通知已保存" : "群聊通知已关闭");
   const test = useMutation({ mutationFn: actions.testWebhook });
   const changed = url.trim() !== saved.webhook_url || format !== saved.webhook_format;
   return (
-    <Part title="群聊通知" text="同样的提醒发到群里。在群设置里添加机器人，把它的地址贴过来。">
+    <Part title="群聊通知" text="推送到机器人。">
       <form
         className="flex max-w-md flex-col gap-3"
         onSubmit={(event) => {
@@ -378,26 +378,26 @@ function WebhookPart({ saved }: { saved: Settings }) {
           save.mutate({ webhook_url: url.trim(), webhook_format: format });
         }}
       >
-        <Field label="发到哪里">
+        <Field label="机器人类型">
           {(id) => <Select id={id} value={format} options={formats} onChange={setFormat} />}
         </Field>
         <TextField
           label="机器人地址"
           type="url"
           placeholder="https://"
-          hint="留空就是关闭。地址等于发消息的权限，不要外传。"
+          hint="留空则关闭。地址可用于发送消息，请勿泄露。"
           value={url}
           onChange={(event) => setUrl(event.target.value)}
         />
         {test.error ? <Notice tone="bad">{test.error.message}</Notice> : null}
-        {test.isSuccess ? <Notice tone="good">已经发出，去群里看看。</Notice> : null}
+        {test.isSuccess ? <Notice tone="good">测试消息已发送。</Notice> : null}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" busy={save.isPending} disabled={!changed}>
             保存群聊通知
           </Button>
           {saved.webhook_url ? (
             <Button variant="secondary" busy={test.isPending} disabled={changed} onClick={() => test.mutate()}>
-              发一条测试
+              发送测试
             </Button>
           ) : null}
         </div>

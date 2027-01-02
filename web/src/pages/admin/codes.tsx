@@ -26,9 +26,9 @@ const modes = [
 ] as const;
 
 const modeText = {
-  closed: "现在只有管理员能新建用户。",
-  code: "有兑换码的人可以在登录页注册，码里的金额直接进余额。",
-  open: "任何人都能在登录页注册，新用户的余额是 $0。同一地址每小时最多注册 20 个。",
+  closed: "仅管理员可新建用户。",
+  code: "注册时必须填写兑换码，金额计入余额。",
+  open: "任何人可注册，初始余额 $0，同一 IP 每小时最多 20 个。",
 };
 
 const statuses: Record<Code["status"], string> = {
@@ -50,14 +50,14 @@ export function Codes() {
     : data.total === 0
       ? "还没有兑换码。"
       : data.total > PAGE_SIZE
-        ? `一共生成过 ${count(data.total)} 批兑换码。`
+        ? `共 ${count(data.total)} 批兑换码。`
         : free > 0
-          ? `还有 ${count(free)} 个兑换码没用，一共值 ${money(sum((batch) => batch.unused * batch.amount))}。`
-          : "兑换码都用完了。";
+          ? `${count(free)} 个兑换码未使用，共 ${money(sum((batch) => batch.unused * batch.amount))}。`
+          : "兑换码已全部使用。";
   return (
     <Page
       title={title}
-      lead={data?.total ? "一个点是一个码，用掉就熄灭。" : "生成一批，发给用户，兑换后金额直接进余额。"}
+      lead={data ? undefined : "正在读取。"}
       actions={<Button onClick={() => setCreating(true)}>生成兑换码</Button>}
     >
       <Registration />
@@ -93,10 +93,10 @@ function Registration() {
       aria-label="自助注册"
       className="bg-secondary flex flex-wrap items-center gap-x-5 gap-y-3 rounded-[24px] px-6 py-4"
     >
-      <h2 className="font-semibold">谁可以自己注册</h2>
+      <h2 className="font-semibold">注册方式</h2>
       {mode ? (
         <>
-          <Segmented label="谁可以自己注册" value={mode} options={modes} onChange={(next) => save.mutate(next)} />
+          <Segmented label="注册方式" value={mode} options={modes} onChange={(next) => save.mutate(next)} />
           <span className="text-muted-foreground min-w-0 flex-1 basis-64">{modeText[mode]}</span>
         </>
       ) : null}
@@ -253,7 +253,7 @@ function CreateCodes({ onClose }: { onClose: () => void }) {
         step="1"
         nudge={10}
         required
-        hint={valid ? `全部用掉，一共会增加 ${money(value * total)} 余额。` : `一次生成 1 到 ${count(MOST)} 个。`}
+        hint={valid ? `合计 ${money(value * total)}。` : `1 到 ${count(MOST)} 个。`}
         value={number}
         onChange={(event) => setNumber(event.target.value)}
       />
@@ -261,7 +261,7 @@ function CreateCodes({ onClose }: { onClose: () => void }) {
         {() => <Segmented label="有效期" value={days} options={lifetimes} onChange={setDays} />}
       </Field>
       <TextField
-        label="备注，只有管理员能看到"
+        label="备注（仅管理员可见）"
         placeholder="例如：一月活动"
         maxLength={500}
         value={note}
@@ -286,7 +286,7 @@ function MadeCodes({
   const art: Art = useCallback((area) => halftone(String(codes.length), area, 5, "blue"), [codes]);
   return (
     <Dialog
-      title={`${count(codes.length)} 个兑换码生成好了`}
+      title={`${count(codes.length)} 个兑换码已生成`}
       art={art}
       onClose={() => {
         field.fly(document.querySelector("[data-codes]"));
@@ -294,7 +294,7 @@ function MadeCodes({
       }}
     >
       <div className="flex flex-col gap-4 pb-6">
-        <p>完整的兑换码只显示这一次，现在就复制或导出。</p>
+        <p>完整的兑换码只显示这一次，请立即保存。</p>
         <textarea
           readOnly
           aria-label="兑换码"
@@ -359,7 +359,7 @@ function BatchCodes({ batch, onClose }: { batch: CodeBatch; onClose: () => void 
   const art: Art = useCallback((area) => halftone(money(batch.amount), area, 5, "blue"), [batch.amount]);
   return (
     <Dialog
-      title={batch.note || "没有备注的兑换码"}
+      title={batch.note || "无备注"}
       lead={`每个 ${money(batch.amount)}，用了 ${count(batch.used)} 个，共 ${count(batch.codes)} 个`}
       art={art}
       artHeight={80}
@@ -407,9 +407,9 @@ function BatchCodes({ batch, onClose }: { batch: CodeBatch; onClose: () => void 
       />
       {batch.unused > 0 ? (
         <Danger
-          text={`还有 ${count(batch.unused)} 个没用过`}
+          text={`${count(batch.unused)} 个未使用`}
           action="停用这一批"
-          question="没用过的码会立即失效，不能恢复。"
+          question="未使用的兑换码立即失效，不可恢复。"
           confirm="停用"
           onConfirm={async () => {
             await actions.disableCodes({ batch_id: batch.id });

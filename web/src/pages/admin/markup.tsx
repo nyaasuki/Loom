@@ -84,7 +84,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
       }),
     onSuccess: async () => {
       await client.invalidateQueries();
-      toast("加价已保存，对新请求立即生效");
+      toast("加价已保存，立即生效");
     },
     onError: (error) => toast(`没有保存：${error.message}`),
   });
@@ -93,7 +93,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
   const fee = Math.max(0, Number(row.fee) || 0);
   const draw = useMemo(() => coins(extra), [extra]);
   const title = `${shown === DEFAULT ? "" : `${providerText(shown)} 的`}官方价 $1，用户付 ${money(1 + extra)}。`;
-  const lead = `${fee > 0 ? `每次请求再加 ${money(fee)}。` : ""}再乘用户所用分组的倍率，就是实际扣款。`;
+  const lead = `${fee > 0 ? `每次请求再加 ${money(fee)}。` : ""}实际扣款再乘分组倍率。`;
   const change = (name: string, next: Row) => {
     setShown(name);
     setDraft({ ...draft, [name]: next });
@@ -101,14 +101,14 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
   const wrong = Object.values(draft).some(isWrong);
   return (
     <Page title={title} lead={lead}>
-      {editable ? null : <Notice tone="warn">加价写在代理的配置文件里，只能在那里修改。</Notice>}
+      {editable ? null : <Notice tone="warn">加价由配置文件管理，此处不可修改。</Notice>}
       <Stage
         label={`${title}${lead}`}
         draw={draw}
         flight={{ ms: 320, spread: 60 }}
         className="h-[clamp(200px,32vh,300px)]"
       />
-      {extra === -1 && fee === 0 ? <Notice tone="warn">下调 100% 后，用户使用这些模型完全免费。</Notice> : null}
+      {extra === -1 && fee === 0 ? <Notice tone="warn">下调 100%，这些模型将免费。</Notice> : null}
       <ul>
         {[DEFAULT, ...providers].map((name) => {
           const own = draft[name];
@@ -127,7 +127,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
               <div className="min-w-0">
                 <b className="block font-semibold">{label}</b>
                 <span className="text-muted-foreground block truncate text-sm">
-                  {name === DEFAULT ? "没有单独设置的供应商都按这个算" : names.join("，") || "现在没有模型"}
+                  {name === DEFAULT ? "未单独设置的供应商" : names.join("，") || "没有模型"}
                 </span>
               </div>
               <Slider
@@ -193,7 +193,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
         <SaveBar
           text={
             wrong
-              ? "加价要在 -100% 到 1000% 之间，每次加收不能小于 0"
+              ? "加价范围 -100% 到 1000%，每次加收不能小于 0"
               : `改了${changed.map((name) => (name === DEFAULT ? "默认" : ` ${providerText(name)} `)).join("、")}加价`
           }
           busy={save.isPending}

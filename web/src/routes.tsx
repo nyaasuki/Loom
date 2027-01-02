@@ -164,7 +164,7 @@ const adminPages = [
   }),
 ] as const;
 
-const notFound = () => <p className="py-12">没有这个页面。请从导航重新进入。</p>;
+const notFound = () => <p className="py-12">页面不存在。</p>;
 
 export const router = createRouter({
   routeTree: root.addChildren([

@@ -99,9 +99,9 @@ function Person({ user, onPassword }: { user: User; onPassword: (password: strin
         builtIn ? null : (
           <>
             <Danger
-              text="忘记密码，或怀疑密码泄露"
+              text="重设密码"
               action="重设密码"
-              question="旧密码会立即失效。"
+              question="旧密码立即失效。"
               confirm="重设"
               stay
               onConfirm={async () => {
@@ -111,9 +111,9 @@ function Person({ user, onPassword }: { user: User; onPassword: (password: strin
               }}
             />
             <Danger
-              text="不再使用这个账户"
+              text="删除用户"
               action="删除用户"
-              question={`${count(user.key_count)} 个密钥会立即失效${user.available ? `，剩余 ${money(user.available)} 作废` : ""}。`}
+              question={`${count(user.key_count)} 个密钥立即失效${user.available ? `，剩余 ${money(user.available)} 作废` : ""}。`}
               onConfirm={async () => {
                 await actions.deleteUser(user.user_id);
                 await client.invalidateQueries();
@@ -126,19 +126,17 @@ function Person({ user, onPassword }: { user: User; onPassword: (password: strin
     >
       <TextField
         label="名称"
-        placeholder="用户在右上角看到的名字"
+        placeholder="选填"
         maxLength={60}
         value={alias}
         onChange={(event) => setAlias(event.target.value)}
       />
-      <Field label="角色" hint={role === user.user_role ? undefined : "用户重新登录后，控制台才会按新角色显示。"}>
+      <Field label="角色" hint={role === user.user_role ? undefined : "用户重新登录后生效。"}>
         {(id) => <Select id={id} disabled={builtIn} value={role} options={roleOptions} onChange={setRole} />}
       </Field>
-      {promoted && user.available !== null ? (
-        <Notice tone="warn">管理员默认不限额度，保存后这个用户的余额不再生效。</Notice>
-      ) : null}
+      {promoted && user.available !== null ? <Notice tone="warn">管理员不限额度，现有余额不再生效。</Notice> : null}
       {demoted && user.available === null ? (
-        <Notice tone="warn">改为其他角色后仍然不限额度。需要限制时，再到“余额”里设置。</Notice>
+        <Notice tone="warn">更改后仍不限额度，可在“余额”中设置限制。</Notice>
       ) : null}
       <p className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" asChild>
@@ -193,13 +191,13 @@ function Balance({ user }: { user: User }) {
       after={<BalanceDangers limited={limited} onChange={change} />}
     >
       <TextField
-        label="余额低于多少算不足"
+        label="余额提醒线"
         before="$"
         type="number"
         min="0"
         step="any"
-        placeholder={everyone === undefined ? undefined : `${everyone}，跟随全站`}
-        hint="不填就跟随全站的提醒线。"
+        placeholder={everyone === undefined ? undefined : `${everyone}（全站默认）`}
+        hint="留空则使用全站提醒线。"
         value={line}
         onChange={(event) => setLine(event.target.value)}
       />
@@ -210,14 +208,14 @@ function Balance({ user }: { user: User }) {
           type="number"
           min="0.00000001"
           step="any"
-          placeholder="不扣减就留空"
+          placeholder="留空则不扣减"
           hint={amount > 0 ? `扣减后余额 ${money((user.available ?? 0) - amount)}` : undefined}
           value={taken}
           onChange={(event) => setTaken(event.target.value)}
         />
       ) : null}
       <TextField
-        label="备注，用户能看到"
+        label="备注（用户可见）"
         maxLength={500}
         value={note}
         onChange={(event) => setNote(event.target.value)}
@@ -237,23 +235,23 @@ export function BalanceDangers({
   return limited ? (
     <>
       <Danger
-        text="余额不再限制使用"
+        text="改为不限额度"
         action="改为不限额度"
-        question="可以无限使用，现有余额作废。"
+        question="现有余额作废，此后不受余额限制。"
         confirm="确认"
         onConfirm={() => onChange("unlimit", "已改为不限额度")}
       />
       <Danger
-        text="收回全部剩余余额"
+        text="清零余额"
         action="清零"
-        question="充值之前，请求都会被拒绝。"
+        question="充值前请求会被拒绝。"
         confirm="清零"
         onConfirm={() => onChange("clear", "余额已清零")}
       />
     </>
   ) : (
     <Danger
-      text="现在不限额度"
+      text="改为限制额度"
       action="改为按余额限制"
       question="余额从 $0 开始，充值前请求会被拒绝。"
       confirm="确认"
@@ -284,11 +282,11 @@ function Groups({ user }: { user: User }) {
     >
       <p className="text-muted-foreground">
         {user.user_role === ADMIN
-          ? "管理员可以用所有启用的分组，这里的设置不影响管理员。"
-          : "禁止后，这个用户已经选了该分组的密钥也会立即跳过它。"}
+          ? "管理员可使用所有已启用的分组，不受此设置限制。"
+          : "禁止后立即生效，已选该分组的密钥会跳过它。"}
       </p>
       {error ? <Notice tone="bad">{error.message}</Notice> : null}
-      {data?.items.length === 0 ? <p>还没有分组，先到“分组”页面新建。</p> : null}
+      {data?.items.length === 0 ? <p>还没有分组。</p> : null}
       <ul>
         {data?.items.map((group) => (
           <li key={group.id} className="flex min-h-[68px] items-center gap-3 border-t py-2">
@@ -330,9 +328,7 @@ function Limits({ user }: { user: User }) {
     >
       <RateLimitFields rpm={rpm} tpm={tpm} onRpm={setRpm} onTpm={setTpm} />
       <ModelAccessField value={access} all allowNone onChange={setAccess} />
-      {access.kind === "none" ? (
-        <Notice tone="warn">这个用户仍能登录控制台，但所有密钥都会立即无法调用模型。</Notice>
-      ) : null}
+      {access.kind === "none" ? <Notice tone="warn">停用后仍可登录，但所有密钥立即无法调用模型。</Notice> : null}
     </SheetForm>
   );
 }
@@ -342,7 +338,7 @@ function PasswordHandover({ account, password, onClose }: { account: string; pas
   return (
     <Dialog title="把登录信息发给用户" art={art} onClose={onClose}>
       <div className="flex flex-col gap-4 pb-6">
-        <p>密码只显示这一次。用户第一次登录时，要改成自己的密码。</p>
+        <p>密码只显示这一次。用户首次登录时需修改密码。</p>
         <CopyField label="登录地址" value={`${window.location.origin}/loom/`} />
         <CopyField label="账号" value={account} />
         <CopyField label="初始密码" value={password} />
@@ -404,7 +400,7 @@ export function CreateUser({ onClose }: { onClose: () => void }) {
       />
       <TextField
         label="名称"
-        placeholder="可以不填"
+        placeholder="选填"
         autoComplete="off"
         maxLength={60}
         disabled={userId !== null}
@@ -423,11 +419,11 @@ export function CreateUser({ onClose }: { onClose: () => void }) {
         )}
       </Field>
       {isAdmin ? (
-        <p className="text-muted-foreground">管理员默认不限额度，花费照常记录。</p>
+        <p className="text-muted-foreground">管理员不限额度。</p>
       ) : (
         <div>
           <AmountDial label="初始余额" value={amount} onChange={setAmount} />
-          <p className="text-muted-foreground mt-2 text-sm">不选就是 $0，充值之前不能调用模型。</p>
+          <p className="text-muted-foreground mt-2 text-sm">默认 $0，充值前无法调用模型。</p>
         </div>
       )}
       <TextField
@@ -458,9 +454,9 @@ export function Threshold({ current, onClose }: { current: number; onClose: () =
       onClose={onClose}
     >
       <TextField
-        label="余额低于多少算不足"
+        label="余额提醒线"
         before="$"
-        hint="低于它的用户会看到红色的余额，也会出现在“余额不足”里。单独设过提醒线的用户不受影响。"
+        hint="单独设置过提醒线的用户不受影响。"
         type="number"
         min="0"
         step="any"

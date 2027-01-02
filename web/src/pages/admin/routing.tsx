@@ -25,9 +25,9 @@ const strategies = [
 
 /** name, label, hint, the slider's range, and the most the server takes. */
 const numbers = [
-  ["num_retries", "失败后重试几次", "每个分组里先重试，还不行才走下一步", 0, 5, 1, 10, "次"],
-  ["timeout", "每次最多等多久", "超过这个时间没有答完就算失败", 5, 600, 5, 86_400, "秒"],
-  ["allowed_fails", "一分钟失败几次就暂停", "超过这个次数，这个接口先不用", 0, 10, 1, 1_000, "次"],
+  ["num_retries", "重试次数", "按分组计算", 0, 5, 1, 10, "次"],
+  ["timeout", "单次超时", "超时按失败处理", 5, 600, 5, 86_400, "秒"],
+  ["allowed_fails", "每分钟允许失败次数", "超过后暂停该接口", 0, 10, 1, 1_000, "次"],
   ["cooldown_time", "暂停多久", "时间到了会再试", 0, 600, 5, 86_400, "秒"],
 ] as const;
 type Name = (typeof numbers)[number][0] | "routing_strategy";
@@ -103,21 +103,21 @@ function Rules({ settings, names }: { settings: RouterSettings; names: readonly 
       waits([
         ...Array.from({ length: retries + 1 }, (_, index) => ({
           name: index === 0 ? "第一次" : `重试 ${index}`,
-          note: `最多等 ${lasting(each)}`,
+          note: `最长 ${lasting(each)}`,
           seconds: Math.max(1, each),
           last: false,
         })),
         {
           name: example ? `换备用模型，例如 ${example[0]} 换成 ${example[1][0]}` : "没有备用模型",
-          note: example ? "重新开始算" : "告诉用户失败原因",
+          note: example ? "重新计时" : "返回失败原因",
           seconds: 0,
           last: true,
         },
       ]),
     [retries, each, example?.[0], example?.[1][0]],
   );
-  const title = each > 0 ? `在一个分组里，用户最多等 ${lasting(each * (retries + 1))}。` : "没有设置等待上限。";
-  const lead = `每次最多 ${lasting(each)}，一共试 ${retries + 1} 次。都失败就走密钥的下一个分组，最后换备用模型。`;
+  const title = each > 0 ? `单个分组最长等待 ${lasting(each * (retries + 1))}。` : "未设置等待上限。";
+  const lead = `每次 ${lasting(each)}，共 ${retries + 1} 次。失败后依次切换分组和备用模型。`;
   return (
     <Page title={title} lead={lead}>
       <Stage
@@ -133,9 +133,7 @@ function Rules({ settings, names }: { settings: RouterSettings; names: readonly 
               <div className="flex items-center justify-between gap-4">
                 <span className="min-w-0 leading-snug">
                   {label}
-                  <span className="text-muted-foreground block text-sm">
-                    {fixed(name) ? "写在配置文件里，只能在那里修改" : hint}
-                  </span>
+                  <span className="text-muted-foreground block text-sm">{fixed(name) ? "由配置文件管理" : hint}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   <Input
@@ -167,7 +165,7 @@ function Rules({ settings, names }: { settings: RouterSettings; names: readonly 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
             <span className="leading-snug">
               同名模型怎么分流
-              <span className="text-muted-foreground block text-sm">用在同一个渠道里。渠道之间看优先级和权重</span>
+              <span className="text-muted-foreground block text-sm">仅用于同一渠道内</span>
             </span>
             <Select
               label="同名模型怎么分流"
@@ -188,7 +186,7 @@ function Rules({ settings, names }: { settings: RouterSettings; names: readonly 
       </div>
       {changed.length > 0 ? (
         <SaveBar
-          text={wrong ? "有数字超出范围" : `改了 ${count(changed.length)} 项重试规则`}
+          text={wrong ? "数值超出范围" : `改了 ${count(changed.length)} 项重试规则`}
           busy={save.isPending}
           disabled={wrong}
           onSave={() => save.mutate()}
@@ -219,7 +217,7 @@ function Backups({ rules, names }: { rules: ReadonlyMap<string, readonly string[
   return (
     <Panel title="备用模型">
       <p className="text-muted-foreground -mt-2 mb-4">
-        所有分组都失败后，按顺序换成这些模型，费用按实际回答的模型算。用户能调用原来的模型，就会用到它的备用模型，即使你没有单独开放。
+        所有分组失败后按顺序切换，按实际回答的模型扣费。备用模型不受用户的模型权限限制。
       </p>
       <ul>
         {shown.map((model) => {
@@ -265,7 +263,7 @@ function Backups({ rules, names }: { rules: ReadonlyMap<string, readonly string[
         })}
       </ul>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
-        <span>{names.length < 2 ? "至少要有两个模型，才能设置备用。" : "给另一个模型加备用"}</span>
+        <span>{names.length < 2 ? "至少需要两个模型。" : "添加备用"}</span>
         {names.length >= 2 && rest.length > 0 ? (
           <Select
             label="给哪个模型加备用"

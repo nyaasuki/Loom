@@ -22,7 +22,7 @@ export function Login() {
     onSuccess: async () => {
       client.clear();
       const session = currentSession();
-      if (!session) throw new Error("登录成功，但浏览器没有保存登录状态。请允许本站使用 Cookie。");
+      if (!session) throw new Error("无法保存登录状态，请允许本站使用 Cookie。");
       await behindCurtain(button.current, () => {
         void navigate({ to: session.mustChangePassword ? "/password" : session.isAdmin ? "/admin" : "/" });
       });
@@ -62,11 +62,11 @@ export function Login() {
             忘记密码
           </Link>
         ) : (
-          <p className="text-muted-foreground text-center">忘记密码时，请联系管理员重设。</p>
+          <p className="text-muted-foreground text-center">忘记密码请联系管理员。</p>
         )}
         {features === undefined || features.registration === "closed" ? null : (
           <Link to="/register" className="text-brand self-center underline underline-offset-4">
-            没有账号，去注册
+            注册账号
           </Link>
         )}
       </form>

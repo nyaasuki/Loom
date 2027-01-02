@@ -52,7 +52,7 @@ export function useProbes() {
 export function probeText(probe: Probe | undefined, health: Health | undefined): { text: string; bad: boolean } {
   if (probe?.busy) return { text: "正在连接", bad: false };
   const last = probe?.ok === undefined ? health?.points.at(-1) : { ok: probe.ok, ms: probe.ms ?? null, at: null };
-  if (!last) return { text: "还没有测试", bad: false };
+  if (!last) return { text: "未测试", bad: false };
   const at = last.at ? `，${when(last.at)}` : "";
   if (!last.ok) return { text: `连接失败${at}`, bad: true };
   return { text: `连接正常${last.ms === null ? "" : `，${count(Math.round(last.ms))} 毫秒`}${at}`, bad: false };

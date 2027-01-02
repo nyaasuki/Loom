@@ -32,7 +32,7 @@ export function Account() {
     ["身份", session?.isAdmin ? "管理员" : "普通用户"],
   ];
   return (
-    <Page title={`${name}，`} lead="这是你的账户。" actions={<SignOut />}>
+    <Page title={`${name}。`} actions={<SignOut />}>
       {error ? <LoadError error={error} /> : null}
       <Stage label={name} draw={draw} className="h-[clamp(150px,24vh,220px)]" />
       <dl className="grid w-fit grid-cols-[auto_1fr] gap-x-8 gap-y-1.5">
@@ -52,7 +52,7 @@ export function Account() {
           <ReminderPart key={`${me.own_low_balance_threshold}${me.low_balance_threshold}`} me={me} />
         ) : null}
         <SessionsPart />
-        <Part title="密码" text="修改后，要用新密码重新登录。">
+        <Part title="密码" text="修改后需重新登录。">
           <PasswordForm />
         </Part>
       </div>
@@ -93,7 +93,7 @@ function NamePart({ me }: { me: Me }) {
     },
   });
   return (
-    <Part title="显示名称" text="出现在页面右上角，管理员也会看到它。">
+    <Part title="显示名称">
       <form
         className="flex max-w-md flex-col gap-3"
         onSubmit={(event) => {
@@ -125,7 +125,7 @@ function LookPart() {
   const [theme, show] = useState(currentTheme);
   const calm = useCalm();
   return (
-    <Part title="画面" text="只影响这台设备。">
+    <Part title="画面" text="仅对本设备生效。">
       <div className="flex flex-wrap gap-x-10 gap-y-5">
         <Segmented
           label="明暗"
@@ -169,23 +169,20 @@ function ReminderPart({ me }: { me: Me }) {
     mutationFn: (balance_mail: boolean) => actions.updateMe({ balance_mail }),
     onSuccess: async (_, on) => {
       await client.invalidateQueries({ queryKey: ["me"] });
-      toast(on ? "余额不足时会发邮件" : "不再发提醒邮件");
+      toast(on ? "邮件提醒已开启" : "邮件提醒已关闭");
     },
     onError: (error) => toast(`没有保存：${error.message}`),
   });
   return (
-    <Part
-      title="余额提醒"
-      text={`余额低于 ${money(me.low_balance_threshold)} 时，概览的数字变红。${own ? "" : "这是全站的提醒线。"}`}
-    >
+    <Part title="余额提醒" text={`低于 ${money(me.low_balance_threshold)} 时提醒。`}>
       {me.email ? (
         <label className="mb-6 flex max-w-md items-center justify-between gap-4">
           <span className="leading-snug">
-            同时发邮件提醒我
-            <span className="text-muted-foreground block text-sm">低于提醒线和用完时各发一次，管理员开启后才会发</span>
+            邮件提醒
+            <span className="text-muted-foreground block text-sm">需管理员开启邮件通知</span>
           </span>
           <Switch
-            aria-label="同时发邮件提醒我"
+            aria-label="邮件提醒"
             checked={me.balance_mail}
             disabled={mail.isPending}
             onCheckedChange={(on) => mail.mutate(on)}
@@ -240,7 +237,7 @@ function SessionsPart() {
     onError: (problem) => toast(`操作失败：${problem.message}`),
   });
   return (
-    <Part title="登录设备" text="看到不认识的设备，就退出它，再修改密码。">
+    <Part title="登录设备" text="如有陌生设备，请将其退出并修改密码。">
       {error ? <LoadError error={error} /> : null}
       <ul className="-mt-4">{sessions?.map((item) => <SessionRow key={item.id} item={item} onEnded={refresh} />)}</ul>
       {sessions && sessions.length > 1 ? (

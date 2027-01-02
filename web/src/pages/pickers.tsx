@@ -66,7 +66,7 @@ export function ModelAccessField({
             options={names.map((name) => ({ value: name, text: name }))}
             onChange={(models) => onChange({ ...value, models })}
           />
-          {value.models.length === 0 ? <p className="text-muted-foreground mt-2 text-sm">至少选一个模型。</p> : null}
+          {value.models.length === 0 ? <p className="text-muted-foreground mt-2 text-sm">至少选择一个模型。</p> : null}
         </div>
       ) : null}
     </fieldset>

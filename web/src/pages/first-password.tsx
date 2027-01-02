@@ -3,7 +3,7 @@ import { SignedOutPage } from "@/layout/signed-out.tsx";
 
 export function FirstPassword() {
   return (
-    <SignedOutPage title="设置你自己的密码" lead="当前密码由管理员设置，修改后才能进入控制台。">
+    <SignedOutPage title="修改初始密码" lead="修改后才能进入控制台。">
       <PasswordForm />
     </SignedOutPage>
   );

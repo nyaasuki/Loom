@@ -16,10 +16,10 @@ export function Redeem({ balance, onClose }: { balance: Balance | undefined; onC
   return (
     <FormDialog
       title="使用兑换码"
-      lead={balance?.available == null ? undefined : `现在可用 ${money(Math.max(0, balance.available))}`}
+      lead={balance?.available == null ? undefined : `可用余额 ${money(Math.max(0, balance.available))}`}
       art={art}
       submit="兑换"
-      done="兑换成功，金额已进入余额"
+      done="兑换成功"
       disabled={!ready}
       onSubmit={async () => {
         await actions.redeem(code.trim());

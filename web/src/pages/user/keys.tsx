@@ -49,21 +49,12 @@ export function UserKeys() {
   const total = data?.total_count ?? 0;
   return (
     <Page
-      title={total > 0 ? `${count(total)} 个密钥。` : "应用用密钥调用模型。"}
-      lead={
-        total > 0
-          ? session?.isAdmin
-            ? "花费记在你自己名下，每个密钥走自己的线路。"
-            : "它们共用你的余额，每个密钥走自己的线路。"
-          : "给每个应用建一个，就能分开看花费，也能单独停掉。"
-      }
+      title={!data ? "密钥。" : total > 0 ? `${count(total)} 个密钥。` : "还没有密钥。"}
+      lead={!data ? "正在读取。" : total > 0 && !session?.isAdmin ? "共用账户余额。" : undefined}
       actions={<Button onClick={() => setCreating(true)}>新建密钥</Button>}
     >
       {error ? <LoadError error={error} /> : null}
       {!data && !error ? <Loading /> : null}
-      {data && data.keys.length === 0 ? (
-        <p className="text-muted-foreground border-t py-10">还没有密钥。新建一个，就可以开始调用模型。</p>
-      ) : null}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(360px,100%),1fr))] gap-[18px]">
         {data?.keys.map((item, index) => (
           <KeyCard key={item.token} item={item} index={index} groups={groups} onEdit={() => setEditing(item)} />

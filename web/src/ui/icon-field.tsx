@@ -168,7 +168,7 @@ export function IconField({
             </button>
           ) : null}
           {shown.length === 0 ? (
-            <p className="text-muted-foreground col-span-full py-2">没有这个图标，可以在“{OWN}”里上传。</p>
+            <p className="text-muted-foreground col-span-full py-2">没有匹配的图标，可在“{OWN}”中上传。</p>
           ) : null}
         </div>
       )}

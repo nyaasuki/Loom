@@ -63,7 +63,7 @@ export function TopUp({
       lead={
         only
           ? only.available === null
-            ? "现在不限额度，充值后改为按余额限制。"
+            ? "当前不限额度，充值后改为按余额限制。"
             : `现在可用 ${money(only.available)}`
           : users.map(nameOf).join("、")
       }
@@ -81,11 +81,11 @@ export function TopUp({
       onClose={onClose}
     >
       {!only && unlimited > 0 ? (
-        <Notice tone="warn">其中 {count(unlimited)} 人现在不限额度，充值后会改为按余额限制。</Notice>
+        <Notice tone="warn">其中 {count(unlimited)} 人不限额度，充值后改为按余额限制。</Notice>
       ) : null}
       <AmountDial value={amount} onChange={setAmount} />
       <TextField
-        label="备注，用户能看到"
+        label="备注（用户可见）"
         placeholder="例如：一月额度"
         maxLength={500}
         value={note}

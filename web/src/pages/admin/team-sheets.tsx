@@ -30,7 +30,7 @@ const TeamName = ({ value, onChange }: { value: string; onChange: (value: string
 
 const NoteField = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
   <TextField
-    label="备注，成员能看到"
+    label="备注（成员可见）"
     maxLength={500}
     value={value}
     onChange={(event) => onChange(event.target.value)}
@@ -71,13 +71,13 @@ export function CreateTeam({ onMade, onClose }: { onMade: (id: string) => void; 
       title="新建团队"
       art={art}
       submit="新建团队"
-      done="团队已建好，接着加成员"
+      done="团队已创建"
       disabled={form.incomplete}
       onClose={onClose}
       onSubmit={async () => onMade((await actions.createTeam(form.values)).id)}
     >
       {form.fields}
-      <p className="text-muted-foreground text-sm">新团队的余额是 $0，充值后密钥才能用。</p>
+      <p className="text-muted-foreground text-sm">初始余额 $0，充值前无法调用模型。</p>
     </FormDialog>
   );
 }
@@ -117,9 +117,9 @@ function Settings({ team, onDeleted }: { team: Team; onDeleted?: () => void }) {
       onSubmit={() => actions.updateTeam(team.id, { ...form.values, blocked: !open })}
       after={
         <Danger
-          text="不再需要这个团队"
+          text="删除团队"
           action="删除团队"
-          question={`${count(team.key_count)} 个密钥会立即失效${team.available ? `，剩余 ${money(team.available)} 作废` : ""}。`}
+          question={`${count(team.key_count)} 个密钥立即失效${team.available ? `，剩余 ${money(team.available)} 作废` : ""}。`}
           onConfirm={async () => {
             await actions.deleteTeam(team.id);
             onDeleted?.();
@@ -133,7 +133,7 @@ function Settings({ team, onDeleted }: { team: Team; onDeleted?: () => void }) {
       <label className="flex min-h-11 items-center justify-between gap-4">
         <span>
           启用团队
-          <span className="text-muted-foreground block text-sm">关掉后，团队的密钥都不能用。</span>
+          <span className="text-muted-foreground block text-sm">关闭后团队密钥不可用。</span>
         </span>
         <Switch checked={open} onCheckedChange={setOpen} />
       </label>
@@ -173,7 +173,7 @@ function Balance({ team }: { team: Team }) {
           type="number"
           min="0.00000001"
           step="any"
-          placeholder="要收回多少"
+          placeholder="金额"
           hint={amount > 0 ? `扣减后余额 ${money((team.available ?? 0) - amount)}` : undefined}
           value={taken}
           onChange={(event) => setTaken(event.target.value)}
@@ -194,7 +194,7 @@ export function TeamTopUp({ team, onClose }: { team: Team; onClose: () => void }
   return (
     <FormDialog
       title={`给 ${team.name} 充值`}
-      lead={team.available === null ? "现在不限额度，充值后改为按余额限制。" : `现在可用 ${money(team.available)}`}
+      lead={team.available === null ? "当前不限额度，充值后改为按余额限制。" : `可用 ${money(team.available)}`}
       art={art}
       submit={valid ? `充值 ${money(value)}，余额变成 ${money((team.available ?? 0) + value)}` : "先填写充值金额"}
       done="已充值"

@@ -34,12 +34,14 @@ export function Groups() {
     () => (groups && channels && groups.length > 0 ? map(groups, data.tags, channels) : null),
     [groups, channels, data],
   );
-  const title = !groups ? "分组。" : groups.length === 0 ? "还没有分组。" : "用户只看到分组，看不到渠道。";
+  const title = !groups ? "分组。" : groups.length === 0 ? "还没有分组。" : `${count(groups.length)} 个分组。`;
   const lead = !groups
     ? "正在读取。"
     : groups.length === 0
-      ? "新建一个并选择渠道，用户才能使用渠道里的模型。"
-      : `每个分组有自己的倍率，10 个点是 1 倍。${closed ? `${count(closed)} 个分组不让用户选。` : ""}`;
+      ? "渠道需加入分组后才对用户可用。"
+      : closed
+        ? `${count(closed)} 个不允许用户选择。`
+        : undefined;
   return (
     <Page title={title} lead={lead} actions={<Button onClick={() => setOpen({})}>新建分组</Button>}>
       {error ? <LoadError error={error} /> : null}
@@ -129,9 +131,7 @@ function Rows({
   return (
     <section aria-label="分组的顺序">
       {groups.length > 1 ? (
-        <p className="text-muted-foreground mb-4 max-w-[64ch]">
-          没有自己选分组的密钥，从上往下使用打开了“参与自动”的分组。拖动左边的点可以换顺序。
-        </p>
+        <p className="text-muted-foreground mb-4 max-w-[64ch]">未指定分组的密钥，按此顺序使用“参与自动”的分组。</p>
       ) : null}
       <ul ref={list}>
         {sorted.map((stored, index) => {
@@ -213,9 +213,9 @@ function TagPanel({ tags }: { tags: readonly Tag[] }) {
   const models = useQuery(queries.models()).data;
   const names = useMemo(() => [...new Set(models?.map((model) => model.name))].sort(), [models]);
   return (
-    <Panel title="标签对应哪些模型">
+    <Panel title="标签匹配规则">
       <p className="text-muted-foreground -mt-2 mb-3 max-w-[64ch]">
-        模型名称里包含其中一个词，就按用户给这个标签排的分组顺序调用。多个词用逗号分开，不区分大小写。
+        按模型名称中的关键词匹配，多个用逗号分隔，不区分大小写。
       </p>
       <ul>
         {tags.map((tag) => (

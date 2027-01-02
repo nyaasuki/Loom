@@ -17,12 +17,12 @@ export function Register() {
   return (
     <SignedOutPage title="注册 Loom">
       {error ? <LoadError error={error} /> : null}
-      {mode === "closed" ? <Notice tone="warn">现在不开放注册，请联系管理员。</Notice> : null}
+      {mode === "closed" ? <Notice tone="warn">暂未开放注册，请联系管理员。</Notice> : null}
       {features && mode !== "closed" ? (
         <RegisterForm needsCode={mode === "code"} needsEmailCode={features.email_code} />
       ) : null}
       <Link to="/login" className="text-brand mt-5 block text-center underline underline-offset-4">
-        已有账号，去登录
+        返回登录
       </Link>
     </SignedOutPage>
   );
@@ -81,7 +81,7 @@ function RegisterForm({ needsCode, needsEmailCode }: { needsCode: boolean; needs
       <PasswordRules password={password} />
       <TextField
         label={needsCode ? "兑换码" : "兑换码（可选）"}
-        hint="注册后，兑换码的金额会直接进入你的余额。"
+        hint="金额计入余额。"
         autoComplete="off"
         placeholder="XXXX-XXXX-XXXX-XXXX"
         required={needsCode}
@@ -123,7 +123,7 @@ function EmailCode({ email, value, onChange }: { email: string; value: string; o
     <Field
       label="邮箱验证码"
       error={send.error?.message}
-      hint={send.isSuccess ? "已发送，10 分钟内有效。没收到时，看看垃圾邮件。" : undefined}
+      hint={send.isSuccess ? "已发送，10 分钟内有效。请同时检查垃圾邮件。" : undefined}
     >
       {(id) => (
         <div className="flex gap-2.5">

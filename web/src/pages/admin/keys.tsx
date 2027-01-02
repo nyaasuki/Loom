@@ -40,8 +40,8 @@ export function AdminKeys() {
   });
   return (
     <Page
-      title="密钥从用户的余额扣费。"
-      lead={loose > 0 ? `现在有 ${count(loose)} 个没有绑定用户，它们的花费不从任何人扣除。` : "每个密钥都绑定了用户。"}
+      title="密钥。"
+      lead={loose > 0 ? `${count(loose)} 个未绑定用户，花费不扣任何余额。` : "均已绑定用户。"}
       actions={
         <>
           <Input

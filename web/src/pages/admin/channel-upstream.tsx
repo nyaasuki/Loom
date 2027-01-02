@@ -18,7 +18,7 @@ const madeOf = (changes: ModelChanges) =>
   [
     changes.added.length > 0
       ? `新增 ${count(changes.added.length)} 个${
-          changes.unpriced.length > 0 ? `（${count(changes.unpriced.length)} 个没有价格，先停用）` : ""
+          changes.unpriced.length > 0 ? `（${count(changes.unpriced.length)} 个没有价格，已停用）` : ""
         }`
       : "",
     changes.paused.length > 0 ? `停用 ${count(changes.paused.length)} 个已下架的` : "",
@@ -52,7 +52,7 @@ function Follow({ channel }: { channel: Channel }) {
   const toggle = useMutation({
     mutationFn: (on: boolean) => actions.followProvider(channel.id, on),
     onSuccess: (changes, on) =>
-      toast(on ? `自动更新已打开${madeOf(changes) ? `，${madeOf(changes)}` : ""}` : "自动更新已关闭，现有的模型不变"),
+      toast(on ? `自动更新已打开${madeOf(changes) ? `，${madeOf(changes)}` : ""}` : "自动更新已关闭"),
     onSettled: () => client.invalidateQueries(),
   });
   const on = toggle.isPending ? toggle.variables : follow?.automatic === true;
@@ -64,9 +64,9 @@ function Follow({ channel }: { channel: Channel }) {
           自动更新上游模型
           <span className="text-muted-foreground block text-sm">
             {toggle.isPending && on
-              ? "正在读取上游的模型。"
-              : `每 6 小时检查一次，添加上游的新模型，停用下架的。${
-                  channel.models.length === 0 ? "打开后先添加全部模型。" : on ? "" : "现在没有添加的不会自动加进来。"
+              ? "正在读取。"
+              : `每 6 小时检查一次，添加新模型，停用下架模型。${
+                  channel.models.length === 0 ? "开启后立即添加全部模型。" : on ? "" : "现有的未添加模型不受影响。"
                 }`}
           </span>
         </label>
@@ -75,14 +75,14 @@ function Follow({ channel }: { channel: Channel }) {
       {failure ? (
         <Notice tone="bad">
           {failure}
-          {toggle.error ? "" : " 一小时后会再试。"}
+          {toggle.error ? "" : " 一小时后重试。"}
         </Notice>
       ) : on && follow?.automatic ? (
         <p className="text-muted-foreground text-sm">
-          {clock(follow.checked_at)} 检查过。
+          {clock(follow.checked_at)} 已检查。
           {follow.changes && follow.changed_at
-            ? `最近一次变化在 ${clock(follow.changed_at)}：${madeOf(follow.changes)}。`
-            : "还没有变化。"}
+            ? `最近变化 ${clock(follow.changed_at)}：${madeOf(follow.changes)}。`
+            : "无变化。"}
         </p>
       ) : null}
     </div>
@@ -159,9 +159,7 @@ function Offered({
               ) : null}
             </div>
             {unpriced > 0 ? (
-              <p className="text-muted-foreground text-sm">
-                选中的有 {count(unpriced)} 个没有价格，添加后调用不扣余额，请到“模型”页定价。
-              </p>
+              <p className="text-muted-foreground text-sm">选中的有 {count(unpriced)} 个没有价格，调用时不扣余额。</p>
             ) : null}
           </>
         )

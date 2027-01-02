@@ -49,8 +49,8 @@ export function Operations() {
   let index = 0;
   return (
     <Page
-      title={data ? `${filtered ? "找到" : "记着"} ${count(data.total)} 次改动。` : "操作记录。"}
-      lead={data ? "管理员改过什么都在这里，保留 180 天。" : "正在读取。"}
+      title={data ? `${count(data.total)} 条操作记录。` : "操作记录。"}
+      lead={data ? "保留 180 天。" : "正在读取。"}
     >
       <div className="flex flex-wrap items-center gap-2.5">
         <PersonSelect
@@ -89,7 +89,7 @@ export function Operations() {
             </section>
           ))}
           {data.items.length === 0 ? (
-            <p className="text-muted-foreground border-t py-10">{filtered ? "没有符合条件的改动。" : "还没有改动。"}</p>
+            <p className="text-muted-foreground border-t py-10">{filtered ? "没有符合条件的记录。" : "还没有记录。"}</p>
           ) : null}
           <Pages page={page} total={data.total} onPage={setPage} />
         </div>

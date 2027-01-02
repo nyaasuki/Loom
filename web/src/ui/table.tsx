@@ -133,5 +133,5 @@ export function PagedTable<D, T>({
 }
 
 export function LoadError({ error }: { error: Error }) {
-  return <Notice tone="bad">加载失败：{error.message}。刷新页面重试；如果一直失败，请查看代理日志。</Notice>;
+  return <Notice tone="bad">加载失败：{error.message}。请刷新重试。</Notice>;
 }

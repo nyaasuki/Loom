@@ -37,7 +37,7 @@ export function Channels() {
       ) : (
         <Page
           title={data ? "还没有渠道。" : "渠道。"}
-          lead={data ? "渠道是模型接口的来源。添加一个供应商账号，再给它添加模型。" : "正在读取。"}
+          lead={data ? "添加供应商账号以接入模型。" : "正在读取。"}
           actions={<Button onClick={() => setOpen({ id: null })}>添加渠道</Button>}
         >
           {error ? <LoadError error={error} /> : data ? null : <Loading />}
@@ -190,9 +190,9 @@ function Network({ channels, onAdd }: { channels: readonly Channel[]; onAdd: () 
             </span>
           </>
         ) : (
-          <span>选一个模型，可以试试某个渠道坏了会怎样。</span>
+          <span>选择模型后可模拟渠道故障。</span>
         )}
-        {serving.length > MOST ? <span>图里只画前 {MOST} 个渠道。</span> : null}
+        {serving.length > MOST ? <span>图中仅显示前 {MOST} 个渠道。</span> : null}
       </div>
     </Page>
   );
@@ -203,19 +203,18 @@ function tell(channels: readonly Channel[], down: ReadonlySet<string>, trying: b
   const bad = on.filter((channel) => down.has(channel.id));
   const [next] = on.filter((channel) => !down.has(channel.id));
   const what = model === EVERY ? "" : `${model} 的`;
-  if (on.length === 0) return { title: `${what}渠道都停用了。`, lead: "用户现在调用不到，打开下面的开关就能恢复。" };
+  if (on.length === 0) return { title: `${what}渠道已全部停用。`, lead: "用户无法调用。" };
   if (bad.length === 0)
     return {
-      title: `${what ? `${what}请求有` : ""}${count(on.length)} 个渠道${what ? "可走" : "在用"}。`,
-      lead: "优先级数字小的先用，同一级按权重分流，失败就换下一个。",
+      title: `${what ? `${what}请求有` : ""}${count(on.length)} 个渠道${what ? "可用" : "已启用"}。`,
+      lead: "按优先级调用，失败自动切换。",
     };
   const names = bad.map((channel) => channel.name).join("、");
-  const start = trying ? `假设${spaced(names)}坏了。` : `${names} 最近一直失败。`;
-  if (!next) return { title: start, lead: "请求会换到备用模型，没有设置备用模型时，用户会看到失败原因。" };
+  const start = trying ? `模拟${spaced(names)}故障。` : `${names} 连接异常。`;
+  if (!next) return { title: start, lead: "没有其他可用渠道，将切换到备用模型。" };
   return {
     title: start,
-    lead:
-      model === EVERY ? "提供同一个模型的其他渠道会自动接手。" : `请求自动换到${spaced(next.name)}，用户照常收到回答。`,
+    lead: model === EVERY ? "已自动切换到同模型的其他渠道。" : `请求自动切换到${spaced(next.name)}。`,
   };
 }
 
@@ -261,7 +260,7 @@ function ChannelRow({
         {groups?.length === 0 ? (
           <>
             <Badge tone="bad">没有加入分组</Badge>
-            <span className="text-muted-foreground block text-sm">用户用不到它的模型</span>
+            <span className="text-muted-foreground block text-sm">用户无法使用</span>
           </>
         ) : (
           <>

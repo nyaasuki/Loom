@@ -52,7 +52,7 @@ export function useSpendTelling(
     if (!requests)
       return {
         title: `最近 ${days} 天还没有请求。`,
-        lead: "有了请求，花费会画在这里。",
+        lead: "",
         label: "没有花费",
         draw: figure("$0", "soft"),
       };
@@ -71,8 +71,8 @@ function tellDays(activity: Activity, range: ReturnType<typeof lastDays>): Telli
   }));
   const best = days.reduce((a, b) => (b.spend > a.spend ? b : a));
   return {
-    title: `最近 ${days.length} 天花了 ${money(total)}。`,
-    lead: `平均每天 ${money(total / days.length)}，${monthDay(best.date)}最多，是 ${money(best.spend)}。`,
+    title: `最近 ${days.length} 天花费 ${money(total)}。`,
+    lead: `日均 ${money(total / days.length)}，最高 ${money(best.spend)}（${monthDay(best.date)}）。`,
     label: `最近 ${days.length} 天每天的花费，共 ${money(total)}`,
     draw: columns(
       days.map((day) => ({
@@ -102,11 +102,11 @@ function tellModels(models: readonly Ranked[]): Telling {
     });
   const share = total > 0 ? `，占 ${Math.round(((first?.spend ?? 0) / total) * 100)}%` : "";
   return {
-    title: `${first?.name || "未知模型"} 花得最多${share}。`,
+    title: `${first?.name || "未知模型"} 花费最高${share}。`,
     lead:
       busiest === first
-        ? `它也是调用最多的，${count(busiest.requests)} 次请求。`
-        : `${busiest.name || "未知模型"} 调用最多，${count(busiest.requests)} 次请求只花了 ${money(busiest.spend)}。`,
+        ? `${count(busiest.requests)} 次请求，调用最多。`
+        : `${busiest.name || "未知模型"} 调用最多，${count(busiest.requests)} 次请求，花费 ${money(busiest.spend)}。`,
     label: `各模型最近 30 天的花费：${shown.map((model) => `${model.name ?? "未知模型"} ${money(model.spend)}`).join("，")}`,
     draw: bars(
       shown.map((model) => ({

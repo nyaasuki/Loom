@@ -83,12 +83,12 @@ export function Ranking({ scope, kinds, bare = false }: { scope: Scope; kinds: r
     ? items
       ? `${range}还没有请求。`
       : "用量排行。"
-    : `${range}，${shortened(rankedName(first, shownBy))} 用得最多。`;
+    : `${range}，${shortened(rankedName(first, shownBy))} 花费最高。`;
   const lead = !items
     ? "正在读取。"
     : !first
-      ? "有了请求，排行会出现在这里。"
-      : `花了 ${money(first.spend)}${spend > 0 ? `，占 ${Math.round((first.spend / spend) * 100)}%` : ""}。`;
+      ? undefined
+      : `${money(first.spend)}${spend > 0 ? `，占 ${Math.round((first.spend / spend) * 100)}%` : ""}。`;
   const controls = (
     <>
       {kinds.length > 1 ? (
@@ -131,7 +131,7 @@ export function Ranking({ scope, kinds, bare = false }: { scope: Scope; kinds: r
           ) : null}
           {data.total > items.length && all ? (
             <p className="text-muted-foreground pt-4 text-sm">
-              一共有 {count(data.total)} 个，这里列出花费最多的 {count(items.length)} 个。
+              共 {count(data.total)} 个，仅显示前 {count(items.length)} 个。
             </p>
           ) : null}
         </div>

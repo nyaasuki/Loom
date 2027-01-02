@@ -23,7 +23,7 @@ export function News() {
   return (
     <Page
       title={data?.length ? `${count(data.length)} 条公告。` : "公告。"}
-      lead={data ? (data.length > 0 ? "新的会先出现在页面顶上。" : "现在没有公告。") : "正在读取。"}
+      lead={data ? (data.length > 0 ? undefined : "暂无公告。") : "正在读取。"}
     >
       {error ? <LoadError error={error} /> : null}
       {!data && !error ? <Loading /> : null}
