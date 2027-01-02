@@ -24,7 +24,8 @@ class ConsoleFiles(StaticFiles):
     """Client-side routes fall back to index.html, hashed assets cache forever, and .gz siblings are preferred."""
 
     async def get_response(self, path: str, scope: Scope) -> Response:
-        is_asset: Final = path.startswith("assets/")
+        # On Windows the path comes with backslashes.
+        is_asset: Final = Path(path).as_posix().startswith("assets/")
         try:
             response = await super().get_response(self._variant(path, scope), scope)
         except HTTPException as error:
