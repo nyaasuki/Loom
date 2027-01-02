@@ -15,6 +15,7 @@ Loom is a self-hosted AI gateway: our console and balance system on top of LiteL
 - `following.py` changes a channel's models without anyone asking. It may add models and switch them off or on again, but never deletes one, never sells one without a price, and never overrules an administrator.
 - `official.py` prices a model bought through a relay by its maker's row. Only an exact name counts: a model without a price is better than one with a wrong price.
 - Only `routing.py` decides which group and channel serve a request and what the group charges. Groups are checked there on every request, so a page that hides one is never the only guard.
+- LiteLLM has several request formats, and each keeps what Loom needs in another place. After touching billing or the request trail, check chat, `/v1/messages`, `/v1/responses`, Google's format and decisions, streamed too. Never read the deployment that sets the price from metadata, which a caller can write.
 - Background work goes in `jobs.py`. Every worker runs its loop, so claim the job with `_due` unless running it twice is harmless.
 - Document every `/loom/api` route the console uses in `docs/api.md`.
 - `keys.change_own_key` acts with the master key for a signed-in user. Keep its field list closed, and its ownership check in place.

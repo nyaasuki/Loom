@@ -27,18 +27,19 @@ const options = tools.map(({ id, name }) => [id, name] as const);
 
 export function Guide() {
   const { data, error } = useQuery(queries.guide());
-  const models = useQuery(queries.offeredModels()).data;
+  const offered = useQuery(queries.offeredModels()).data;
   const [tool, setTool] = useState(tools[0]!.id);
   const [chosen, setChosen] = useState("");
   const root = data?.base_url?.replace(/\/$/, "") || window.location.origin;
-  const model = chosen || models?.[0]?.name || "模型名称";
+  const { note, snippets, decides = false } = tools.find(({ id }) => id === tool) ?? tools[0]!;
+  const models = offered?.filter(({ mode }) => (mode === "decisions") === decides);
+  const model = models?.find(({ name }) => name === chosen)?.name ?? models?.[0]?.name ?? "模型名称";
   const host = root.replace(/^https?:\/\//, "");
   const draw = useMemo(() => (data ? address(host) : null), [data, host]);
-  const { note, snippets } = tools.find(({ id }) => id === tool) ?? tools[0]!;
   return (
     <Page
       title="换个地址，就能接进来。"
-      lead="支持 OpenAI 和 Anthropic 接口的工具都能用。"
+      lead="支持 OpenAI、Anthropic 和 Google 接口的工具都能用，也能调用决策模型。"
       actions={
         <Button variant="secondary" asChild>
           <Link to="/keys">去拿密钥</Link>
@@ -50,6 +51,8 @@ export function Guide() {
       <div className="grid gap-5 lg:grid-cols-2">
         <CopyField label="OpenAI 接口的地址" value={`${root}/v1`} />
         <CopyField label="Anthropic 接口的地址" value={root} />
+        <CopyField label="Google 接口的地址" value={root} />
+        <CopyField label="决策模型的请求地址" value={`${root}/v1/systemone`} />
       </div>
       <section aria-label="常用工具的设置" className="flex flex-col gap-4 pt-4">
         <div className="flex flex-wrap items-center gap-2.5">

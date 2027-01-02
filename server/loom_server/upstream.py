@@ -274,6 +274,7 @@ class _Progress:
 
     attempts: tuple[Attempt, ...] = ()
     picked_at: float | None = None
+    deployment: str | None = None
 
 
 # Keyed by LiteLLM's logging object, which one request keeps through all its retries.
@@ -287,6 +288,8 @@ CONSOLE_TEAM: Final = "litellm-dashboard"
 # LiteLLM saves what this part of the metadata holds with the request.
 LOG_NOTES: Final = "spend_logs_metadata"
 CHARGED: Final = "loom_charge"
+# LiteLLM prices these streams in its pass-through code first, without the ratio or a price of the model's own.
+_PRICED_ELSEWHERE: Final = frozenset({"generate_content_stream", "agenerate_content_stream"})
 TRAIL: Final = "loom_trail"
 MEMBER: Final = "loom_member"
 
@@ -360,6 +363,9 @@ def route_by_group(
         async def async_pre_call_deployment_hook(self, kwargs, call_type):  # type: ignore[override]
             """A request that names a deployment by its id skips the filter, and arrives only here."""
             served: Final = _served((kwargs.get("model_info") or {}).get("id"))
+            log: Final = kwargs.get("litellm_logging_obj")
+            if log is not None and served is not None:
+                _progress.setdefault(log, _Progress()).deployment = served.deployment
             if served is not None and not await permits(_asked(kwargs), served.model, served.channel):
                 raise HTTPException(403, "None of your groups offers this model")
 
@@ -393,13 +399,17 @@ def route_by_group(
             notes: Final = (place.get(LOG_NOTES) or {} for place in _places(request_data))
             known: Final = next((note[TRAIL] for note in notes if TRAIL in note), None)
             model: Final = str(request_data.get("model"))
-            if known is None:
-                # Nothing was tried. Every group was paused, at its limit, or out of the caller's reach.
-                asked: Final = _asked(request_data)
-                steps = trail(asked, (), model, _channels_offering(model), None)
-                _note(_places(request_data), _way(asked, steps))
-            else:
-                steps = tuple(Step(**step) for step in known)
+            asked: Final = _asked(request_data)
+            # When nothing was tried, every group was paused, at its limit, or out of the caller's reach.
+            steps: Final = (
+                trail(asked, (), model, _channels_offering(model), None)
+                if known is None
+                else tuple(Step(**step) for step in known)
+            )
+            # LiteLLM logs a failure from this place alone, and some routes keep everything in the other one.
+            if not isinstance(request_data.get("metadata"), dict):
+                request_data["metadata"] = {}
+            _note(_places(request_data), _way(asked, steps))
             if not _is_admin(user_api_key_dict):
                 tell(kind_of(type(original_exception)), steps)
 
@@ -456,17 +466,21 @@ def charge_by_group(
     margin_to_hold: Final = budget_reservation.key_customer_cost_margin
 
     def response_cost_calculator(self, result, *args, **kwargs):
+        if self.call_type in _PRICED_ELSEWHERE:
+            kwargs["ignore_stamped_cost"] = True
         # A cost stamped on the result came out of this method earlier, so its ratio is already in it.
         stamped: Final = (getattr(result, "_hidden_params", None) or {}).get("response_cost") is not None
         cost: Final = computed(self, result, *args, **kwargs)
         if stamped and not kwargs.get("ignore_stamped_cost"):
             return cost
         params: Final = self.litellm_params or {}
-        served: Final = _served((params.get("model_info") or {}).get("id"))
+        progress: Final = _progress.get(self) or _Progress()
+        # Google's own format and decisions leave the deployment out here. Their metadata names it, but next to what
+        # the caller wrote, and a caller must not choose what they pay.
+        served: Final = _served((params.get("model_info") or {}).get("id") or progress.deployment)
         if served is None or cost is None:
             return cost
         asked: Final = _asked(params)
-        progress: Final = _progress.get(self) or _Progress()
         steps: Final = trail(asked, progress.attempts, served.model, _channels_offering(served.model), served)
         charged: Final = charge(asked, served.model, served.channel)
         _note(
@@ -565,9 +579,8 @@ async def save_margins(margins: Mapping[str, float | Mapping[str, float]]) -> No
 
 async def call_as(request: Request, method: str, path: str, **kwargs: object) -> httpx.Response:
     """Calls a LiteLLM endpoint in-process with the caller's own credential, so LiteLLM authorizes it."""
-    credential: Final = {
-        name: value for name in ("authorization", "x-litellm-api-key") if (value := request.headers.get(name))
-    }
+    names: Final = ("authorization", "x-litellm-api-key", "x-goog-api-key")
+    credential: Final = {name: value for name in names if (value := request.headers.get(name))}
     return await _call(request.app, method, path, credential, **kwargs)
 
 

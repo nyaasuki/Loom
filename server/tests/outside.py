@@ -52,15 +52,17 @@ def mail_server() -> Iterator[tuple[int, list[EmailMessage]]]:
 def web_server(
     answer: Callable[[str, str, bytes], object] = lambda *_: {}, port: int = 0
 ) -> Iterator[tuple[str, list[dict]]]:
+    """An answer in bytes is sent as a stream of events, and any other as JSON."""
     received: list[dict] = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers["Content-Length"] or 0))
             received.append({"path": self.path, "headers": dict(self.headers), "body": body})
-            reply = json.dumps(answer(self.command, self.path, body)).encode()
+            said = answer(self.command, self.path, body)
+            reply = said if isinstance(said, bytes) else json.dumps(said).encode()
             self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/event-stream" if isinstance(said, bytes) else "application/json")
             self.send_header("Content-Length", str(len(reply)))
             self.end_headers()
             self.wfile.write(reply)

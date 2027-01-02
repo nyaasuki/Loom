@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from loom_server import failures
 from loom_server.balance import BalanceChange, balance_of, signed_amount
 from loom_server.channels import ChannelForm, Rules
+from loom_server.google import as_litellm_expects
 from loom_server.migrate import libpq_url
 from loom_server.pricing import configured_model, offered_models, price_rows
 from loom_server.privacy import _reword, opaque_ids
@@ -242,3 +243,22 @@ def test_each_group_shows_the_highest_price_of_its_channels() -> None:
     (model,) = offered_models(({"model_group": "m"}, {"model_group": "unserved"}), configured, PLAN, "u")
     offers = {offer["group"]: (offer["input"], offer["fee"]) for offer in model["offers"]}
     assert offers == {"cheap": (2, 0.25), "stable": (6, 0.75), None: (3, 0)}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "headers", "expected"),
+    [
+        ("POST", "/v1/models/a/b:generateContent", [], "/v1beta/models/a/b:generateContent"),
+        ("POST", "/v1beta/models/a:countTokens", [], "/v1beta/models/a:countTokens"),
+        ("POST", "/v1/models/a:embedContent", [], "/v1/models/a:embedContent"),
+        ("GET", "/v1/models", [(b"x-goog-api-key", b"k")], "/v1beta/models"),
+        ("GET", "/v1/models", [(b"authorization", b"Bearer k")], "/v1/models"),
+        ("GET", "/v1/models", [], "/v1/models"),
+    ],
+)
+def test_only_googles_requests_move_to_v1beta(
+    method: str, path: str, headers: list[tuple[bytes, bytes]], expected: str
+) -> None:
+    scope = {"method": method, "path": path, "raw_path": path.encode(), "query_string": b"", "headers": headers}
+    moved = as_litellm_expects(scope)
+    assert (moved["path"], moved["raw_path"]) == (expected, expected.encode())
