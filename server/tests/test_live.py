@@ -420,8 +420,8 @@ def test_a_user_changes_only_their_own_keys(proxy: Proxy, new_user: NewUser) -> 
 
 
 def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) -> None:
-    setting = "/config/cost_margin_config"
-    before = proxy.admin.get(setting).raise_for_status().json()["values"]
+    setting = "/loom/api/admin/markup"
+    before = proxy.admin.get("/config/cost_margin_config").raise_for_status().json()["values"]
     provider = next(m for m in proxy.admin.get("/loom/api/admin/models").json()["items"] if m["name"] == proxy.model)[
         "provider"
     ]
@@ -429,7 +429,8 @@ def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) ->
     key = proxy.key_for(user_id)
 
     def with_margin(margin: dict[str, object]) -> tuple[dict[str, object], float]:
-        proxy.admin.patch(setting, json=margin).raise_for_status()
+        body = {name: {"percentage": value} if isinstance(value, float) else value for name, value in margin.items()}
+        proxy.admin.put(setting, json=body).raise_for_status()
         spent = proxy.balance(user_id)["spend"]
         assert proxy.chat(key) == 200
         time.sleep(0.5)
@@ -446,6 +447,9 @@ def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) ->
             ({"global": 1.0}, 2, 0),
             ({"global": 1.0, provider: 0.5}, 1.5, 0),
             ({provider: {"percentage": 0.5, "fixed_amount": 0.001}}, 1.5, 0.001),
+            ({"global": -0.25}, 0.75, 0),
+            ({"global": 1.0, provider: {"percentage": -0.5, "fixed_amount": 0.001}}, 0.5, 0.001),
+            ({"global": -1.0}, 0, 0),
         ):
             shown, billed = with_margin(margin)
             assert shown["input"] == pytest.approx(plain["input"] * factor)
@@ -456,8 +460,19 @@ def test_users_see_the_price_they_are_billed(proxy: Proxy, new_user: NewUser) ->
                 m for m in proxy.admin.get("/loom/api/admin/models").json()["items"] if m["name"] == proxy.model
             )
             assert (listed["input"], listed["markup"]["factor"]) == (pytest.approx(plain["input"]), factor)
+        for refused, status in (
+            ({"global": {"percentage": -1.01}}, 422),
+            ({"global": {"percentage": 10.01}}, 422),
+            ({"global": {"fixed_amount": -1}}, 422),
+            ({"no-such-provider": {"percentage": 0.1}}, 400),
+        ):
+            assert proxy.admin.put(setting, json=refused).status_code == status, refused
+        assert proxy.admin.get("/config/cost_margin_config").json()["values"] == {"global": -1}
+        with proxy.as_key(key) as client:
+            assert client.put(setting, json={}).status_code in (401, 403)
     finally:
-        proxy.admin.patch(setting, json=before).raise_for_status()
+        restored = {name: value if isinstance(value, dict) else {"percentage": value} for name, value in before.items()}
+        proxy.admin.put(setting, json=restored).raise_for_status()
 
 
 def test_a_failing_model_is_answered_by_its_backup(proxy: Proxy, new_user: NewUser) -> None:

@@ -471,6 +471,31 @@ async def schedule_price_reload(hours: int) -> None:
     await write_reload_interval(proxy_server.prisma_client, MODEL_COST_MAP_RELOAD_PARAM_NAME, hours)
 
 
+def takes_margin(provider: str) -> bool:
+    from litellm.types.utils import LlmProvidersSet
+
+    return provider == "global" or provider in LlmProvidersSet
+
+
+async def save_margins(margins: Mapping[str, float | Mapping[str, float]]) -> None:
+    """LiteLLM bills a margin below zero as a discount, but its own endpoint refuses to save one.
+
+    The surcharge for LiteLLM's customer feature is kept in the same map, and stays as it is.
+    """
+    import litellm
+    from litellm.proxy import proxy_server
+    from litellm.proxy.spend_tracking.customer_cost_margin import CUSTOMER_MARGIN_KEY
+
+    async with proxy_server.DB_RECONCILE_LOCK:
+        config: Final = await proxy_server.proxy_config.get_config()
+        saved: Final = config.setdefault("litellm_settings", {})
+        before: Final = saved.get("cost_margin_config") or {}
+        kept: Final = {name: value for name, value in before.items() if name == CUSTOMER_MARGIN_KEY}
+        saved["cost_margin_config"] = {**kept, **margins}
+        await proxy_server.proxy_config.save_config(new_config=config)
+        litellm.cost_margin_config = saved["cost_margin_config"]
+
+
 async def call_as(request: Request, method: str, path: str, **kwargs: object) -> httpx.Response:
     """Calls a LiteLLM endpoint in-process with the caller's own credential, so LiteLLM authorizes it."""
     credential: Final = {

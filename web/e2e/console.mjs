@@ -248,6 +248,9 @@ async function markUp(admin, user) {
   await visit(admin, "admin-models-marked", "/admin/models");
   if (earlier === "0") assert.equal(await price(), before * 2, "users see the marked-up price");
   await visit(admin, "admin-markup", "/admin/markup");
+  await setDefault("-50");
+  await snap(admin, "admin-markup-lower");
+  if (earlier === "0") assert.equal(await price(), before / 2, "users see the lowered price");
   await setDefault(earlier);
 }
 

@@ -57,6 +57,14 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 | `PUT /admin/users/low-balance` | `{user_id, low_balance_threshold}`，空值表示跟随全站 |
 | `POST /admin/session/uncap` | 解除管理员当前登录会话的 1 美元上限。管理员对话前调用一次 |
 
+## 加价
+
+| 接口 | 说明 |
+| --- | --- |
+| `PUT /admin/markup` | `{供应商: {percentage, fixed_amount}}`，整份替换。`percentage` 是比例，0 为官方价，0.2 上涨 20%，-0.2 下调 20%，范围 -1 到 10。`fixed_amount` 是每次请求加收的美元，不能小于 0。`global` 是默认值，只对没有单独设置的供应商生效 |
+
+读取仍用 LiteLLM 的 `GET /config/cost_margin_config`。不要用它的 `PATCH` 保存，那个接口不接受下调。
+
 ## 模型测试
 
 测试会向供应商发一次真实请求，可能产生少量费用，所以定时测试默认关闭。

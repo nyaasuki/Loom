@@ -1,4 +1,4 @@
-/** What is added to the official price, for everyone or for one provider. */
+/** How far the price is above or below the official one, for everyone or for one provider. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { SaveBar } from "@/components/save-bar";
@@ -37,7 +37,9 @@ const draftOf = (values: Margins): Draft => ({
   ),
 });
 const isWrong = ({ percent, fee }: Row) =>
-  percent.trim() === "" || fee.trim() === "" || !(Number(percent) >= 0 && Number(percent) <= 1000 && Number(fee) >= 0);
+  percent.trim() === "" ||
+  fee.trim() === "" ||
+  !(Number(percent) >= -100 && Number(percent) <= 1000 && Number(fee) >= 0);
 
 export function MarkupPage() {
   const margins = useQuery(queries.margins());
@@ -73,7 +75,6 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
   const save = useMutation({
     mutationFn: () =>
       actions.saveMargins({
-        ...Object.fromEntries(Object.entries(values).filter(([name]) => name !== DEFAULT && RESERVED.has(name))),
         ...Object.fromEntries(
           Object.entries(draft).map(([name, row]) => [
             name,
@@ -88,10 +89,10 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
     onError: (error) => toast(`没有保存：${error.message}`),
   });
   const row = draft[shown] ?? draft[DEFAULT]!;
-  const extra = Math.max(0, Number(row.percent) || 0) / 100;
+  const extra = Math.max(-100, Number(row.percent) || 0) / 100;
   const fee = Math.max(0, Number(row.fee) || 0);
   const draw = useMemo(() => coins(extra), [extra]);
-  const title = `${shown === DEFAULT ? "" : `${providerText(shown)} 的`}官方价 $1，加价后是 ${money(1 + extra)}。`;
+  const title = `${shown === DEFAULT ? "" : `${providerText(shown)} 的`}官方价 $1，用户付 ${money(1 + extra)}。`;
   const lead = `${fee > 0 ? `每次请求再加 ${money(fee)}。` : ""}再乘用户所用分组的倍率，就是实际扣款。`;
   const change = (name: string, next: Row) => {
     setShown(name);
@@ -107,13 +108,14 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
         flight={{ ms: 320, spread: 60 }}
         className="h-[clamp(200px,32vh,300px)]"
       />
+      {extra === -1 && fee === 0 ? <Notice tone="warn">下调 100% 后，用户使用这些模型完全免费。</Notice> : null}
       <ul>
         {[DEFAULT, ...providers].map((name) => {
           const own = draft[name];
           const value = own ?? draft[DEFAULT]!;
           const label = name === DEFAULT ? "默认" : providerText(name);
           const names = [...new Set(models.filter((model) => model.provider === name).map((model) => model.name))];
-          const shared = { type: "number", min: "0", step: "any", disabled: !editable } as const;
+          const shared = { type: "number", step: "any", disabled: !editable } as const;
           return (
             <li
               key={name}
@@ -132,8 +134,9 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
                 label={`${label}加价`}
                 className={cn("max-lg:order-3 max-lg:col-span-2", !own && "opacity-45")}
                 value={Number(value.percent) || 0}
-                min={0}
-                max={200}
+                min={-100}
+                max={100}
+                from={0}
                 step={1}
                 disabled={!editable}
                 onChange={(next) => change(name, { ...value, percent: String(next) })}
@@ -143,6 +146,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
                   <Input
                     {...shared}
                     aria-label={`${label}加价，百分比`}
+                    min="-100"
                     max="1000"
                     boxClassName={cn("min-h-11 pr-4", !own && "opacity-60")}
                     className="min-h-10 text-right"
@@ -155,6 +159,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
                   <span className="text-muted-foreground text-sm whitespace-nowrap">每次加</span>
                   <Input
                     {...shared}
+                    min="0"
                     before="$"
                     aria-label={`${label}每次请求加收，美元`}
                     boxClassName={cn("min-h-11 pr-4", !own && "opacity-60")}
@@ -188,7 +193,7 @@ function Markup({ values, editable, models }: { values: Margins; editable: boole
         <SaveBar
           text={
             wrong
-              ? "加价要在 0% 到 1000% 之间"
+              ? "加价要在 -100% 到 1000% 之间，每次加收不能小于 0"
               : `改了${changed.map((name) => (name === DEFAULT ? "默认" : ` ${providerText(name)} `)).join("、")}加价`
           }
           busy={save.isPending}
