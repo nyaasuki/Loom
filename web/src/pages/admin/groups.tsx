@@ -134,6 +134,7 @@ function Rows({
   const work = useQuery(queries.groupWork("all", undefined)).data;
   const fail = (problem: Error) => toast(`操作失败：${problem.message}`);
   const order = useMutation({
+    scope: { id: "group-order" }, // One after another, so that the last order is the one that stays.
     mutationFn: (ids: readonly string[]) => actions.orderGroups(ids),
     onError: fail,
     onSettled: () => client.invalidateQueries({ queryKey: ["groups"] }),

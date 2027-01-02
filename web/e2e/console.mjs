@@ -248,6 +248,9 @@ async function markUp(admin, user) {
   await visit(admin, "admin-models-marked", "/admin/models");
   if (earlier === "0") assert.equal(await price(), before * 2, "users see the marked-up price");
   await visit(admin, "admin-markup", "/admin/markup");
+  await setDefault("-50");
+  await snap(admin, "admin-markup-lower");
+  if (earlier === "0") assert.equal(await price(), before / 2, "users see the lowered price");
   await setDefault(earlier);
 }
 
@@ -595,6 +598,8 @@ async function useTeam(admin, user) {
   await save(admin);
   assert.equal((await chat(key)).status, 200, "the team pays for its key");
   await user.getByRole("link", { name: "团队密钥" }).click();
+  await user.waitForURL(/\/teams\/[^/]+$/);
+  await user.reload(); // Someone else's top-up reaches an open page only with its next refresh, up to 30 seconds later.
   await user.getByRole("heading", { name: /团队还有/ }).waitFor();
   await item(user, teamKey).waitFor();
   await snap(user, "user-team");

@@ -1142,12 +1142,7 @@ export const actions = {
     request("/loom/api/admin/settings", anything, { method: "PUT", body: change }),
   /** Replaces every margin, so pass on the ones that stay. */
   saveMargins: (margins: Record<string, Margin>) =>
-    request(MARGINS, anything, {
-      method: "PATCH",
-      body: Object.fromEntries(
-        Object.entries(margins).map(([name, margin]) => [name, margin.fixed_amount ? margin : margin.percentage]),
-      ),
-    }),
+    request("/loom/api/admin/markup", anything, { method: "PUT", body: margins }),
   saveFallback: (model: string, fallback_models: string[]) =>
     request("/fallback", anything, { method: "POST", body: { model, fallback_models, fallback_type: "general" } }),
   deleteFallback: (model: string) =>

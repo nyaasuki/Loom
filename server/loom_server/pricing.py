@@ -5,6 +5,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
 from loom_server import upstream
 from loom_server.routing import Plan
 from loom_server.upstream import CostMap, Row
@@ -117,6 +120,24 @@ class Markup:
 
     def price(self, cost: float | None) -> float | None:
         return None if cost is None else cost * self.factor
+
+
+class Margin(BaseModel):
+    """What is added to the official price. A percentage below zero lowers it, and -1 makes it free."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    percentage: float = Field(default=0, ge=-1, le=10)
+    fixed_amount: float = Field(default=0, ge=0)
+
+
+async def save_margins(margins: Mapping[str, Margin]) -> None:
+    unknown: Final = sorted(name for name in margins if not upstream.takes_margin(name))
+    if unknown:
+        raise HTTPException(400, f"These providers do not exist: {', '.join(unknown)}")
+    await upstream.save_margins(
+        {name: margin.model_dump() if margin.fixed_amount else margin.percentage for name, margin in margins.items()}
+    )
 
 
 def markup_for(provider: str | None) -> Markup:

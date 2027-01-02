@@ -51,7 +51,7 @@ const names: readonly (readonly [RegExp, string])[] = [
   [/^POST \/model\/delete$/, "删除了模型"],
   [/^POST \/fallback$/, "设置了备用模型"],
   [/^DELETE \/fallback\//, "删除了备用模型"],
-  [/^PATCH \/config\/cost_margin_config$/, "修改了加价"],
+  [/^(PUT \/loom\/api\/admin\/markup|PATCH \/config\/cost_margin_config)$/, "修改了加价"],
   [/^PATCH \/config\/block_requests/, "改了没有价格时的处理"],
   [/^POST \/config\/update$/, "修改了重试规则"],
 ];
