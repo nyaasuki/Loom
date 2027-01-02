@@ -16,7 +16,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ValidationError
 
-from loom_server import channels, pricing, upstream
+from loom_server import channels, official, pricing, upstream
 from loom_server.upstream import Row
 
 _log: Final = logging.getLogger("loom")
@@ -127,7 +127,7 @@ def compare(offered: Sequence[str], known: frozenset[str], held: Sequence[Held])
 async def offered(channel_id: str) -> tuple[Row, ...]:
     _, settings = await channels.find(channel_id)
     names: Final = await _ask(settings.provider, await upstream.channel_credential(channel_id))
-    priced: Final = await upstream.with_price(settings.provider, names)
+    priced, _ = await official.prices(settings.provider, names)
     return tuple({"target": name, "priced": name in priced} for name in names)
 
 
@@ -167,6 +167,42 @@ async def follow_due(app: FastAPI) -> None:
             await upstream.query(_FAILED, channel_id, "Something went wrong in Loom. The server's log has the details.")
 
 
+async def give_prices(app: FastAPI) -> int:
+    """Gives models without a price the official one once there is one, and switches on those that waited for a price.
+
+    A price an administrator set stays, also when it is zero.
+    """
+    bare: Final = tuple(
+        model
+        for model in await _editable(app)
+        if not (model["priced"] or model["own_price"] or model["priced_as"]) and model["provider"] in official.RELAYS
+    )
+    matched = 0
+    for provider in official.RELAYS:
+        targets = {
+            str(model["id"]): str(model["target"]).removeprefix(f"{provider}/")
+            for model in bare
+            if model["provider"] == provider
+        }
+        _, rows = await official.prices(provider, tuple(targets.values()))
+        for model_id in (model_id for model_id, target in targets.items() if target in rows):
+            await upstream.update_model(app, model_id, {"model_info": upstream.info_of(rows[targets[model_id]])})
+            matched += 1
+    for model in await _editable(app):
+        if model["blocked"] and model["paused"] == "unpriced" and model["priced"]:
+            await upstream.update_model(app, str(model["id"]), paused(None))
+    return matched
+
+
+async def _editable(app: FastAPI) -> tuple[Row, ...]:
+    models: Final = map(pricing.configured_model, await upstream.deployments(app))
+    return tuple(model for model in models if model["editable"])
+
+
+def paused(reason: Reason | None) -> Row:
+    return {"blocked": reason is not None, "model_info": {upstream.PAUSED: reason or ""}}
+
+
 async def forget(channel_id: str) -> None:
     await upstream.query("DELETE FROM loom.channel_follow WHERE channel_id = $1 RETURNING channel_id", channel_id)
 
@@ -193,7 +229,8 @@ async def _apply(
 ) -> Changes:
     """What could not be changed is left for the next check, which finds it in the same way."""
     plan: Final = compare(names, known, await _held(app, channel_id, settings))
-    unpriced: Final = frozenset(plan.add) - await upstream.with_price(settings.provider, plan.add)
+    priced, rows = await official.prices(settings.provider, plan.add)
+    unpriced: Final = frozenset(plan.add) - priced
     problems: Final[dict[str, str]] = {}
 
     async def attempt(name: str, work: Awaitable[None]) -> bool:
@@ -204,11 +241,9 @@ async def _apply(
             return False
         return True
 
-    def paused(reason: Reason | None) -> Row:
-        return {"blocked": reason is not None, "model_info": {upstream.PAUSED: reason or ""}}
-
     def new(name: str) -> Row:
-        model: Final = settings.new_model(channel_id, name, f"{settings.provider}/{name}")
+        model: Final = settings.new_model(channel_id, name, name, rows.get(name))
+        # Without a price there is no row of the price table to keep either.
         return {**model, **paused("unpriced")} if name in unpriced else model
 
     async def mark(models: Sequence[Held], reason: Reason | None) -> tuple[str, ...]:

@@ -813,6 +813,11 @@ async def sync_prices(request: Request, _: Admin) -> Row:
     return {"changed": await pricing.record_prices(), "models": result["models_count"]}
 
 
+@router.post("/admin/prices/official/refresh")
+async def match_official_prices(request: Request, _: Admin) -> Row:
+    return {"changed": await following.give_prices(request.app)}
+
+
 @router.put("/admin/prices/schedule")
 async def schedule_prices(request: Request, _: Admin, schedule: PriceSchedule) -> Row:
     if schedule.hours is None:

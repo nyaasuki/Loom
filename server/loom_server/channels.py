@@ -13,7 +13,7 @@ from typing import Annotated, Final
 from fastapi import HTTPException, Path, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from loom_server import groups, routing, upstream
+from loom_server import groups, official, routing, upstream
 from loom_server.icons import Icon
 from loom_server.upstream import Row, call_as
 
@@ -62,14 +62,14 @@ class Settings(BaseModel):
     enabled: bool = True
     rules: Rules = Rules()
 
-    def new_model(self, channel_id: str, name: str, target: str) -> Row:
-        """target carries the provider in front, as LiteLLM wants it."""
+    def new_model(self, channel_id: str, name: str, target: str, priced_as: str | None) -> Row:
+        """priced_as is the row of the price table to bill by, where LiteLLM would not find it."""
         params: Final = {
-            "model": target,
+            "model": f"{self.provider}/{target}",
             "litellm_credential_name": channel_id,
             **self.rules.as_patch()["litellm_params"],
         }
-        return {"model_name": name, "litellm_params": params, "model_info": {}}
+        return {"model_name": name, "litellm_params": params, "model_info": upstream.info_of(priced_as)}
 
 
 class ChannelForm(BaseModel):
@@ -222,10 +222,14 @@ async def add_models(request: Request, channel_id: str, wanted: ChannelModels, m
     _, settings = await find(channel_id)
     present: Final = {(model["name"], model["target"]) for model in models if model["channel"] == channel_id}
     added: Final = dict.fromkeys(
-        pair for item in wanted.models if (pair := (item.name, f"{settings.provider}/{item.target}")) not in present
+        (item.name, item.target)
+        for item in wanted.models
+        if (item.name, f"{settings.provider}/{item.target}") not in present
     )
+    _, rows = await official.prices(settings.provider, tuple(target for _, target in added))
     for name, target in added:
-        await call_as(request, "POST", "/model/new", json=settings.new_model(channel_id, name, target))
+        model = settings.new_model(channel_id, name, target, rows.get(target))
+        await call_as(request, "POST", "/model/new", json=model)
     return len(added)
 
 

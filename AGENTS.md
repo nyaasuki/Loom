@@ -13,6 +13,7 @@ Loom is a self-hosted AI gateway: our console and balance system on top of LiteL
 - Show users `/loom/api/me/models`, never `/model_group/info`: LiteLLM's own list leaves out the markup and the group ratio they pay.
 - Channels are for administrators. Nothing a user can read may name a channel, provider, address or deployment: send their logs and usage through `requests.py` or `usage.py`, and extend `privacy.py` when LiteLLM adds a route or header that tells. What users read about a failed request comes from `failures.py`, with its Chinese wording in `web/src/lib/failures.ts`.
 - `following.py` changes a channel's models without anyone asking. It may add models and switch them off or on again, but never deletes one, never sells one without a price, and never overrules an administrator.
+- `official.py` prices a model bought through a relay by its maker's row. Only an exact name counts: a model without a price is better than one with a wrong price.
 - Only `routing.py` decides which group and channel serve a request and what the group charges. Groups are checked there on every request, so a page that hides one is never the only guard.
 - Background work goes in `jobs.py`. Every worker runs its loop, so claim the job with `_due` unless running it twice is harmless.
 - Document every `/loom/api` route the console uses in `docs/api.md`.

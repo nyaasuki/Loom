@@ -4,7 +4,8 @@ import json
 import os
 import threading
 import time
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import psycopg
@@ -13,6 +14,7 @@ from conftest import Proxy
 
 from loom_server.migrate import libpq_url
 
+NewUser = Callable[[float | None], str]
 HOST = os.getenv("LOOM_TEST_HOST", "127.0.0.1")
 
 
@@ -161,3 +163,53 @@ def test_a_channel_with_models_keeps_its_choice(proxy: Proxy, provider: Provider
 
     channel.follow(False)
     assert channel.read()["follow"]["automatic"] is False
+
+
+def test_models_behind_a_relay_get_their_makers_price(
+    proxy: Proxy, provider: Provider, channel: Channel, new_user: NewUser
+) -> None:
+    provider.models = ["claude-sonnet-4-5", "gemini-2.5-pro", "own-model"]
+    offered = proxy.admin.get(f"/loom/api/admin/channels/{channel.id}/offered-models").raise_for_status().json()
+    assert [item["priced"] for item in offered["items"]] == [True, True, False]
+    channel.add("claude-sonnet-4-5")
+    assert channel.follow()["added"] == []
+    model = channel.model("claude-sonnet-4-5")
+    assert (model["priced_as"], model["provider"], model["input"]) == ("claude-sonnet-4-5", "openai", 3e-6)
+
+    # It is billed for what the page says.
+    change = {"litellm_params": {"mock_response": "pong"}}
+    proxy.admin.patch(f"/model/{model['id']}/update", json=change).raise_for_status()
+    form = {"name": f"loom-test-{uuid.uuid4()}", "ratio": 1, "channels": [channel.id]}
+    group = proxy.admin.post("/loom/api/admin/groups", json=form).raise_for_status().json()["id"]
+    user_id = new_user(None)
+    body = {"user_id": user_id, "metadata": {"loom_groups": {"groups": [group], "tags": {}}}}
+    with proxy.as_key(proxy.admin.post("/key/generate", json=body).raise_for_status().json()["key"]) as client:
+        question = {"model": "claude-sonnet-4-5", "messages": [{"role": "user", "content": "ping"}]}
+        usage = client.post("/v1/chat/completions", json=question).raise_for_status().json()["usage"]
+    time.sleep(0.5)
+    cost = usage["prompt_tokens"] * model["input"] + usage["completion_tokens"] * model["output"]
+    assert proxy.balance(user_id)["spend"] == pytest.approx(cost * model["markup"]["factor"] + model["markup"]["fee"])
+    proxy.admin.delete(f"/loom/api/admin/groups/{group}").raise_for_status()
+
+
+def test_a_matched_price_follows_the_model(proxy: Proxy, channel: Channel) -> None:
+    channel.add("claude-sonnet-4-5", "own-model")
+    match = lambda: proxy.admin.post("/loom/api/admin/prices/official/refresh").raise_for_status()  # noqa: E731
+
+    def change(name: str, **wanted: object) -> dict:
+        path = f"/model/{channel.model(name)['id']}/update"
+        proxy.admin.patch(path, json=wanted).raise_for_status()
+        match()
+        return channel.model(name)
+
+    # As the console does when the provider's name changes: first undo the match, then look again.
+    for target, row in (("openai/gemini-2.5-pro", "gemini/gemini-2.5-pro"), ("openai/unknown", None)):
+        params = {"model": target}
+        model = change("claude-sonnet-4-5", litellm_params=params, model_info={"base_model": target})
+        assert (model["priced_as"], model["priced"]) == (row, row is not None)
+
+    # A model added by other means is matched too, but a price of zero is the administrator's choice.
+    assert change("own-model", litellm_params={"model": "openai/glm-4.7"})["priced_as"] == "zai/glm-4.7"
+    free = {"model": "openai/claude-opus-5", "input_cost_per_token": 0, "output_cost_per_token": 0}
+    model = change("own-model", litellm_params=free, model_info={"base_model": "openai/claude-opus-5"})
+    assert (model["priced_as"], model["priced"], model["own_price"]) == (None, False, True)

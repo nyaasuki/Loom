@@ -14,7 +14,7 @@ import { Badge, Page } from "@/ui/basics";
 import { Loading, LoadError, Pages } from "@/ui/table";
 import { type Probe, Pulse, probeText, useProbes } from "./model-parts";
 import { CreateModel, ManageModel } from "./model-sheets";
-import { providerText } from "./providers.ts";
+import { officialName, providerText } from "./providers.ts";
 
 const shows = [
   ["all", "全部"],
@@ -184,7 +184,12 @@ function ModelRow({
               输入 {perMillion(model.input)}，输出 {perMillion(model.output)}
             </span>
             <span className="text-muted-foreground block truncate text-sm">
-              {model.own_price ? "单独定价" : "跟随同步"}
+              {model.own_price
+                ? "单独定价"
+                : model.priced_as
+                  ? `按 ${officialName(model.priced_as)} 的官方价`
+                  : "跟随同步"}
+              {model.tiered && !model.own_price ? "，分档价取最高档" : ""}
               {marked
                 ? `，${factor < 1 ? "降价" : "加价"}后 ${model.input === null ? "" : perMillion(model.input * factor)}${
                     model.output === null ? "" : ` 和 ${perMillion(model.output * factor)}`

@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from types import MappingProxyType
 from typing import Final, Literal
 from weakref import WeakKeyDictionary
 
@@ -141,21 +142,36 @@ def providers() -> frozenset[str]:
     return frozenset(str(getattr(name, "value", name)) for name in litellm.provider_list)
 
 
-async def with_price(provider: str, targets: Sequence[str]) -> frozenset[str]:
-    """Those that will show a price, and be billed for, once they are models of this provider."""
+def info_of(base: str | None) -> Row:
+    """Model info that makes LiteLLM bill by another row of the price table. The markup stays the provider's own."""
+    return {} if base is None else {"base_model": base}
+
+
+def price_table() -> Mapping[str, Mapping[str, object]]:
+    import litellm
+
+    return litellm.model_cost
+
+
+async def info_before_adding(
+    provider: str, targets: Sequence[str], bases: Mapping[str, str] = MappingProxyType({})
+) -> Mapping[str, Row]:
+    """What LiteLLM will say about these, prices included, once they are models of this provider.
+
+    bases names the row of the price table for targets that LiteLLM would not find one for by itself.
+    """
     if provider == "ollama":
         # LiteLLM would ask an Ollama server about each, and none of them has a price.
-        return frozenset()
+        return {}
     from litellm.proxy.proxy_server import _enrich_model_info_with_litellm_data
 
-    def priced(target: str) -> bool:
+    def info(target: str) -> Row:
         params: Final = {"model": f"{provider}/{target}"}
-        info: Final = _enrich_model_info_with_litellm_data(
-            {"model_name": target, "litellm_params": params, "model_info": {}}
+        return _enrich_model_info_with_litellm_data(
+            {"model_name": target, "litellm_params": params, "model_info": info_of(bases.get(target))}
         )["model_info"]
-        return any(info.get(name) for name in ("input_cost_per_token", "output_cost_per_token"))
 
-    return await asyncio.to_thread(lambda: frozenset(filter(priced, targets)))
+    return await asyncio.to_thread(lambda: {target: info(target) for target in targets})
 
 
 async def channel_credential(channel_id: str) -> Mapping[str, str]:

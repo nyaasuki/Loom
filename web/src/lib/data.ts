@@ -265,6 +265,10 @@ const modelSchema = z.object({
   provider: text,
   markup: z.object({ factor: z.number(), fee: z.number() }),
   price_key: text,
+  /** The row of the price table it is billed by, where its own name has none. */
+  priced_as: text,
+  /** The price rises with the length of a request, and the highest is shown. */
+  tiered: z.boolean(),
   editable: z.boolean(),
   blocked: z.boolean(),
   /** Why automatic updates switched it off: "gone" from the provider's list, or "unpriced". */
@@ -1166,8 +1170,15 @@ export const actions = {
     request("/model/new", anything, { method: "POST", body: { ...model, model_info: {} } }),
   updateModel: (
     id: string,
-    change: { model_name?: string; blocked?: boolean; litellm_params?: Record<string, string | number | null> },
+    change: {
+      model_name?: string;
+      blocked?: boolean;
+      litellm_params?: Record<string, string | number | null>;
+      model_info?: { base_model: string };
+    },
   ) => request(`/model/${encodeURIComponent(id)}/update`, anything, { method: "PATCH", body: change }),
+  /** Looks for the official price of every model that has none. The server does this by itself once an hour. */
+  matchPrices: () => request("/loom/api/admin/prices/official/refresh", anything, { method: "POST" }),
   /** Sends one real request to the provider and keeps the result in the model's history. */
   checkModel: (id: string) =>
     request(

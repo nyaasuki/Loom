@@ -61,6 +61,12 @@ def test_a_model_without_any_price_is_reported_as_unpriced() -> None:
     assert configured_model({"model_name": "m", "model_info": {"output_cost_per_token": 1e-6}})["priced"]
 
 
+def test_a_price_in_steps_is_shown_at_its_highest() -> None:
+    tiers = [{"range": [0, 1e5], "input_cost_per_token": 1e-6}, {"range": [1e5, 1e6], "input_cost_per_token": 3e-6}]
+    model = configured_model({"model_name": "m", "model_info": {"tiered_pricing": tiers}})
+    assert (model["input"], model["output"], model["priced"], model["tiered"]) == (3e-6, None, True, True)
+
+
 def test_an_emptied_rule_is_removed_from_the_models() -> None:
     patch = Rules(priority=2, rpm=10).as_patch()
     assert patch["litellm_params"] == {"weight": 1, "rpm": 10}

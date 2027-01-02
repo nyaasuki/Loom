@@ -433,7 +433,7 @@ async function useGroups(admin, user) {
 /** Picks models from a provider's list, then lets the channel keep up with it. The provider is a server in here. */
 async function followProvider(admin) {
   const name = `上游 ${Date.now()}`;
-  const offered = ["gpt-4o", "gpt-4o-mini", "loom-e2e-unpriced"];
+  const offered = ["gpt-4o", "claude-sonnet-4-5", "loom-e2e-unpriced"];
   const provider = createServer((request, response) => {
     const right = request.headers.authorization === "Bearer right" && request.url === "/v1/models";
     response.writeHead(right ? 200 : 401, { "Content-Type": "application/json" });
@@ -471,7 +471,7 @@ async function followProvider(admin) {
     const follow = sheet(admin).getByRole("switch", { name: /自动更新上游模型/ });
     await follow.click();
     await sheet(admin).getByText("还没有变化").waitFor();
-    assert.equal(await item(admin, "gpt-4o-mini").count(), 0, "a model left out is not added");
+    assert.equal(await item(admin, "claude-sonnet-4-5").count(), 0, "a model left out is not added");
     for (const model of ["gpt-4o", "loom-e2e-unpriced"]) {
       await sheet(admin)
         .getByRole("button", { name: `移除 ${model}` })
@@ -488,6 +488,9 @@ async function followProvider(admin) {
     await item(admin, "loom-e2e-unpriced").getByText("没有价格，已停用").waitFor();
     await snap(admin, "admin-provider-followed");
     await close(admin);
+    await visit(admin, "admin-models-official", "/admin/models");
+    await admin.getByText("按 claude-sonnet-4-5 的官方价").first().waitFor();
+    await admin.goBack();
     await open(admin, `设置 ${name}`);
     await confirm(admin, "删除渠道");
     await gone(item(admin, name));
