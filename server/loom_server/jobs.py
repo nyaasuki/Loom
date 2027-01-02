@@ -9,7 +9,7 @@ from typing import Final
 
 from fastapi import FastAPI
 
-from loom_server import accounts, checks, notices, operations, payments, pricing, settings, teams, upstream
+from loom_server import accounts, checks, following, notices, operations, payments, pricing, settings, teams, upstream
 
 _log: Final = logging.getLogger("loom")
 _POLL_SECONDS: Final = int(os.getenv("LOOM_JOB_SECONDS", "60"))
@@ -39,6 +39,8 @@ async def _loop(app: FastAPI) -> None:
             continue
         await _try("price history", _record_prices)
         await _try("model tests", lambda: _check_models(app))
+        # A provider with hundreds of new models must not hold up the other jobs.
+        _spawn(_try("model updates", lambda: _update_models(app)), "loom-model-updates")
         await _try("balance notices", notices.announce)
         await _try("team clean-up", lambda: teams.clean_up(app))
         await _try("payments", payments.settle_open)
@@ -80,6 +82,12 @@ async def _check_models(app: FastAPI) -> None:
     if hours and await _due("model-check", timedelta(hours=hours)):
         # Slow models must not hold up the other jobs.
         _spawn(_try("model tests", lambda: checks.check_all(app)), "loom-model-check")
+
+
+async def _update_models(app: FastAPI) -> None:
+    await following.follow_due(app)
+    if await _due("official-prices", timedelta(hours=1)):
+        await following.give_prices(app)
 
 
 async def _clean_up() -> None:

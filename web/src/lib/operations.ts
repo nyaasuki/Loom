@@ -16,6 +16,7 @@ const names: readonly (readonly [RegExp, string])[] = [
   [/^DELETE \/loom\/api\/admin\/announcements\//, "删除了公告"],
   [/^POST \/loom\/api\/admin\/channels$/, "添加了渠道"],
   [/^PUT \/loom\/api\/admin\/channels\/[^/]+\/enabled$/, "启用或停用了渠道"],
+  [/^PUT \/loom\/api\/admin\/channels\/[^/]+\/follow$/, "打开或关闭了渠道的自动更新"],
   [/^PUT \/loom\/api\/admin\/channels\//, "修改了渠道"],
   [/^DELETE \/loom\/api\/admin\/channels\//, "删除了渠道"],
   [/^POST \/loom\/api\/admin\/channels\/[^/]+\/models$/, "给渠道加了模型"],

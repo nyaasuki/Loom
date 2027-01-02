@@ -75,6 +75,40 @@ LiteLLM 大约每 10 秒把请求写进日志一次，所以新请求会晚几�
 | `GET /admin/models/health` | 可选 `days`（默认 7，最多 30）。`every_hours` 是定时间隔，0 为关闭。`items` 每项 `{model_id, checks, passed, points}`，`points` 是最近 48 次的 `{at, ok, ms, error}`，旧的在前。没有测过的模型不在里面 |
 | `PUT /admin/settings` | 新增 `model_check_hours`，0 到 720 |
 
+## 渠道的上游模型
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /admin/channels/{id}/offered-models` | 当场向上游读取模型列表，`items` 每项 `{target, priced}`。`target` 是上游的模型名，`priced` 是添加后有没有价格。读不到时返回 502 和上游的原因，供应商没有模型列表时返回 400 |
+| `PUT /admin/channels/{id}/follow` | `{enabled}`，打开或关闭自动更新。打开时先检查一次，读不到列表就不会打开。返回 `{added, unpriced, paused, resumed}`，都是模型名，`unpriced` 是 `added` 里因为没有价格而停用的 |
+
+`GET /admin/channels` 的每个渠道另有 `follow`，从没打开过时为空：`{automatic, checked_at, error, changed_at, changes}`。`error` 是最近一次检查失败的原因，`changes` 是最近一次有变化时的结果，字段同上。
+
+自动更新的规则：
+
+- 每 6 小时检查一次，失败后 1 小时再试。列表为空也算失败，不改动任何模型。
+- 打开时渠道里没有模型，就添加上游的全部模型。已经有模型的，只添加以后新出现的。管理员移除过的不会再加回来。
+- 曾在上游列表里、后来消失的模型会停用，不会删除，重新出现时恢复。从没出现在列表里的模型不受影响。
+- 没有价格的新模型添加后是停用的，有了价格以后一小时内启用。
+- 管理员重新启用的模型不会再被停用，除非它回到列表后又消失。
+
+模型的 `paused` 说明自动更新为什么停用它：`gone`（上游已下架）或 `unpriced`（没有价格），其他情况为空。
+
+### 中转渠道的官方价
+
+LiteLLM 按供应商查价。中转站的供应商是 OpenAI，所以它查不到 Claude、Gemini 等模型的价格。Loom 按模型名在价格表里找原厂的价格，写进模型的 `base_model`，实际扣费和页面显示都按它算。
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /admin/prices/official/refresh` | 立即给没有价格的模型找官方价，返回 `{changed}`，即找到几个。添加、自动更新时也会找，平时每小时找一次 |
+
+- 适用的供应商是 OpenAI、OpenRouter 和 LiteLLM。名称必须与原厂的完全相同，不猜测，也不用其他平台的价格。不分大小写，可以带厂商前缀，例如 `google/gemini-2.5-pro`。Claude 的版本号可以写成 `4.5`，也可以带 `-thinking`。
+- 已有价格、单独定价（包括定为 0）和自己填了 `base_model` 的模型不受影响。
+- 加价按渠道的供应商算，不按原厂算。
+- 修改上游模型名时，把 `base_model` 设成新的名称再调用上面的接口，就会重新匹配。LiteLLM 不能把这个字段清空。
+
+模型的 `priced_as` 是套用的那一行，没有套用时为空。`tiered` 为真表示价格随请求长度分档，`input` 和 `output` 是最高档，实际扣费按所在的档算。
+
 ## 登录前的开关
 
 | 接口 | 说明 |

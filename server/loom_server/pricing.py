@@ -195,10 +195,22 @@ def _offer(
     }
 
 
+def listed_prices(info: Mapping[str, object]) -> dict[str, float | None]:
+    """A model whose price rises with the length of a request is shown at its highest, as with several channels."""
+    tiers: Final = tuple(tier for tier in info.get("tiered_pricing") or () if isinstance(tier, Mapping))
+
+    def price(field: str) -> float | None:
+        flat: Final = _number(info.get(field))
+        steps: Final = (_number(tier.get(field)) for tier in tiers)
+        return flat if flat is not None else max((step for step in steps if step is not None), default=None)
+
+    return {column: price(field) for column, field in _FIELDS.items()}
+
+
 def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
     params: Final = entry.get("litellm_params") or {}
     info: Final = entry.get("model_info") or {}
-    prices: Final = {column: _number(info.get(field)) for column, field in _FIELDS.items()}
+    prices: Final = listed_prices(info)
     provider: Final = upstream.billing_provider(params)
     markup: Final = markup_for(provider)
     return {
@@ -208,13 +220,17 @@ def configured_model(entry: Mapping[str, object]) -> dict[str, object]:
         "provider": provider,
         "markup": {"factor": markup.factor, "fee": markup.fee},
         "price_key": info.get("key"),
+        # A model that stands for itself is how the console undoes a match, because LiteLLM cannot clear this field.
+        "priced_as": base if (base := info.get("base_model")) != params.get("model") else None,
         "editable": info.get("db_model") is True,
         "mode": info.get("mode"),
         "max_input_tokens": info.get("max_input_tokens"),
         "blocked": info.get("blocked") is True,
+        "paused": info.get(upstream.PAUSED) or None,
         "channel": params.get("litellm_credential_name"),
         "api_base": params.get("api_base"),
         "own_price": bool(info.get("pricing_overrides")),
         "priced": any(prices.values()),
+        "tiered": info.get("input_cost_per_token") is None and bool(info.get("tiered_pricing")),
         **prices,
     }
