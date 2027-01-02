@@ -19,8 +19,8 @@ export function UserTeams() {
   if (only && teams.length === 1) return <Navigate to="/teams/$id" params={{ id: only.id }} replace />;
   return (
     <Page
-      title={only ? `你在 ${count(teams.length)} 个团队里。` : "你还没有加入团队。"}
-      lead={only ? "用团队密钥花的是团队的余额。" : "团队由管理员建好，再把你加进去。"}
+      title={only ? `${count(teams.length)} 个团队。` : "还没有加入团队。"}
+      lead={only ? "团队密钥只扣团队余额。" : "请联系管理员添加。"}
     >
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(360px,100%),1fr))] gap-[18px]">
         {teams.map((team, index) => (

@@ -4,7 +4,7 @@ import { useDeferredValue, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Meter } from "@/dots/meter.tsx";
 import { type Offer, type OfferedGroup, type OfferedModel, queries } from "@/lib/data";
-import { compact, money, perMillion } from "@/lib/format";
+import { compact, count, money, perMillion } from "@/lib/format";
 import { Badge, Page } from "@/ui/basics";
 import { Icon } from "@/ui/icon";
 import { Loading, LoadError } from "@/ui/table";
@@ -25,15 +25,10 @@ export function UserModels() {
   const groups = useQuery(queries.offeredGroups()).data?.items;
   const needle = useDeferredValue(search.trim().toLowerCase());
   const rows = data?.filter((model) => model.name.toLowerCase().includes(needle));
-  const grouped = data?.some((model) => model.offers.length > 1) ?? false;
   return (
     <Page
-      title={data?.length === 0 ? "还没有开放的模型。" : "1 美元能买多少输出。"}
-      lead={
-        data?.length === 0
-          ? "请联系管理员。"
-          : `一个点是 5 万 tokens${grouped ? "，同一个模型在不同分组里价格不同" : ""}。`
-      }
+      title={data?.length === 0 ? "还没有开放的模型。" : `${count(data?.length ?? 0)} 个模型可用。`}
+      lead={data?.length === 0 ? "请联系管理员。" : `图中为 $1 可用的输出量，每点 5 万 tokens。`}
       actions={
         <Input
           type="search"
@@ -48,13 +43,9 @@ export function UserModels() {
       {error ? <LoadError error={error} /> : null}
       {!data && !error ? <Loading /> : null}
       <ul>{rows?.map((model, index) => <ModelRow key={model.name} model={model} index={index} groups={groups} />)}</ul>
-      {rows?.length === 0 && needle ? (
-        <p className="text-muted-foreground border-t py-10">没有匹配的模型，换个关键词试试。</p>
-      ) : null}
+      {rows?.length === 0 && needle ? <p className="text-muted-foreground border-t py-10">没有匹配的模型。</p> : null}
       {data && data.length > 0 ? (
-        <p className="text-muted-foreground text-sm">
-          价格按每百万 tokens 计算，和实际扣款一致。走了多个分组时，按最后回答的那个分组收费。
-        </p>
+        <p className="text-muted-foreground text-sm">价格单位为每百万 tokens，按实际回答的分组扣费。</p>
       ) : null}
     </Page>
   );

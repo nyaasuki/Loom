@@ -37,11 +37,11 @@ function tellBalance(data: Overview): Telling {
   return {
     title: (
       <>
-        用户还有 <Rolling>{value}</Rolling> 可用。
+        用户可用余额 <Rolling>{value}</Rolling>。
       </>
     ),
-    lead: `${count(data.users)} 位用户一共花了 ${money(data.spend)}，${
-      data.low_balance_users > 0 ? `${count(data.low_balance_users)} 位该充值了` : "没有人低于提醒线"
+    lead: `${count(data.users)} 位用户累计花费 ${money(data.spend)}，${
+      data.low_balance_users > 0 ? `${count(data.low_balance_users)} 位余额不足` : "余额均充足"
     }。`,
     label: `用户可用余额合计 ${value}`,
     draw: figure(value),
@@ -54,7 +54,7 @@ function tellTraffic(data: Traffic, models: readonly string[], flow: Flow): Tell
   if (data.items.length === 0)
     return {
       title: "今天还没有请求。",
-      lead: "有人调用模型时，请求会从左边流过 Loom，到右边的模型。",
+      lead: "",
       label: "今天没有请求",
       draw: figure("0", "soft"),
     };
@@ -69,10 +69,10 @@ function tellTraffic(data: Traffic, models: readonly string[], flow: Flow): Tell
   if (models.length > 5) targets.push({ id: OTHER, label: "其他模型" });
   const many = callers.length > NAMED;
   return {
-    title: many ? `今天有 ${count(data.users)} 个人在用。` : "请求正在流过 Loom。",
+    title: many ? `今天 ${count(data.users)} 位用户在使用。` : `今天 ${count(data.requests)} 次请求。`,
     lead: many
-      ? "每个点是一个人，越靠近 Loom 用得越多，红点的余额已经用完。"
-      : `今天 ${count(data.requests)} 次请求，花了 ${money(data.spend)}。每个光点是一次调用，失败的会停在中间。`,
+      ? `${count(data.requests)} 次请求，花费 ${money(data.spend)}。红点表示余额已用完。`
+      : `花费 ${money(data.spend)}。`,
     label: `今天 ${count(data.users)} 位用户到模型的实时请求`,
     draw: traffic(callers, targets, flow),
   };
@@ -169,7 +169,7 @@ export function AdminOverview() {
         >
           <LiveList
             items={items}
-            empty="最近一天没有请求。有人调用模型后，几秒内就会出现在这里。"
+            empty="最近一天没有请求。"
             title={(item) => (
               <>
                 <b className="font-semibold">{personName(item)}</b>
@@ -239,21 +239,21 @@ function ToDo({ data, onPay }: { data: Overview; onPay: (user: User) => void }) 
     rows.push({
       key: "low",
       title: `还有 ${count(data.low_balance_users - 3)} 位用户余额不足`,
-      note: "可以一次给多人充值",
+      note: "可批量充值",
       action: open("/admin/users", "查看"),
     });
   if (gaps.ownerless_keys > 0)
     rows.push({
       key: "keys",
       title: `${count(gaps.ownerless_keys)} 个密钥没有绑定用户`,
-      note: "花费不从任何人的余额扣除",
+      note: "花费不扣任何余额",
       action: open("/admin/keys", "绑定"),
     });
   if (gaps.unpriced_models.length > 0 && !gaps.unpriced_models_refused)
     rows.push({
       key: "models",
       title: `${gaps.unpriced_models.slice(0, 2).join("、")}${gaps.unpriced_models.length > 2 ? ` 等 ${gaps.unpriced_models.length} 个模型` : ""} 没有价格`,
-      note: "调用时不扣余额，可以设置价格或拒绝调用",
+      note: "调用时不扣余额",
       action: open("/admin/models", "设置"),
     });
   if (gaps.team_keys_skip_balance)
@@ -267,7 +267,7 @@ function ToDo({ data, onPay }: { data: Overview; onPay: (user: User) => void }) 
     return (
       <p className="text-muted-foreground flex items-center gap-3 border-t py-5">
         <Glyph mark="check" size={16} className="text-brand" />
-        没有要处理的事。
+        无待处理事项。
       </p>
     );
   return (

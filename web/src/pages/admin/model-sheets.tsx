@@ -65,10 +65,10 @@ function PriceFields({
       ) : null}
       <p className="text-muted-foreground mt-2 text-sm">
         {value.pricing === "own"
-          ? "官方价格变化时不会跟着变。"
+          ? "不随官方价格变化。"
           : row
-            ? `现在按 ${officialName(row)} 的官方价计费，官方调价时跟着变。`
-            : "使用同步来的官方价格，官方没有公布时就没有价格。"}
+            ? `按 ${officialName(row)} 的官方价计费。`
+            : "没有匹配的官方价格。"}
       </p>
     </fieldset>
   );
@@ -84,7 +84,7 @@ export function CreateModel({ onClose }: { onClose: () => void }) {
   return (
     <FormDialog
       title="添加模型"
-      lead="要和其他供应商互相切换，就在“渠道”里添加。"
+      lead="需要跨供应商切换时，请在“渠道”中添加。"
       art={art}
       artHeight={84}
       submit="添加模型"
@@ -107,7 +107,7 @@ export function CreateModel({ onClose }: { onClose: () => void }) {
       }}
     >
       <TextField
-        label="名称，用户调用时填这个"
+        label="名称（调用时使用）"
         placeholder="例如：gpt-4o"
         required
         value={name}
@@ -115,7 +115,7 @@ export function CreateModel({ onClose }: { onClose: () => void }) {
       />
       <TextField
         label="供应商模型"
-        hint="写成“供应商/模型”。"
+        hint="格式：供应商/模型。"
         placeholder="例如：openai/gpt-4o"
         required
         value={target}
@@ -123,7 +123,7 @@ export function CreateModel({ onClose }: { onClose: () => void }) {
       />
       <TextField
         label="供应商密钥"
-        hint="加密保存，以后不再显示。"
+        hint="加密保存，不再显示。"
         placeholder="sk-…"
         type="password"
         autoComplete="off"
@@ -132,7 +132,7 @@ export function CreateModel({ onClose }: { onClose: () => void }) {
       />
       <TextField
         label="接口地址（可选）"
-        hint="只有自建或中转服务需要填写。"
+        hint="仅自建或中转服务需要。"
         placeholder="https://"
         type="url"
         value={apiBase}
@@ -168,14 +168,14 @@ export function ManageModel({
   return (
     <Sheet
       title={model.editable ? "设置模型" : "查看模型"}
-      lead={`${model.name}，来自${home ? spaced(home.name) : `${providerText(model.provider)}，没有归入渠道`}`}
+      lead={`${model.name}，来自${home ? spaced(home.name) : `${providerText(model.provider)}，未归入渠道`}`}
       art={art}
       artHeight={84}
       onClose={onClose}
     >
       <Segmented label="内容" value={tab} options={tabs} onChange={setTab} className="mb-5" />
       {tab === "rules" ? <Rules model={model} /> : null}
-      {tab === "checks" ? <Checks model={model} health={health} /> : null}
+      {tab === "checks" ? <Checks health={health} /> : null}
       {tab === "channel" ? <Move model={model} channels={fitting} /> : null}
     </Sheet>
   );
@@ -216,11 +216,9 @@ function Rules({ model }: { model: Model }) {
       }}
       after={
         <Danger
-          text="不再提供这个模型"
+          text="删除模型"
           action="删除模型"
-          question={
-            model.channel ? "这个渠道不再提供它，其他渠道里的同名模型照常。" : "用户立即无法调用，供应商密钥一起删除。"
-          }
+          question={model.channel ? "其他渠道的同名模型不受影响。" : "用户立即无法调用，供应商密钥一并删除。"}
           onConfirm={async () => {
             await actions.deleteModel(model.id);
             await client.invalidateQueries();
@@ -230,15 +228,15 @@ function Rules({ model }: { model: Model }) {
       }
     >
       <TextField
-        label="名称，用户调用时填这个"
-        hint={name.trim() === model.name ? undefined : "保存后，用户要用新名称调用。"}
+        label="名称（调用时使用）"
+        hint={name.trim() === model.name ? undefined : "保存后需使用新名称调用。"}
         required
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
       <TextField
         label="供应商模型"
-        hint="写成“供应商/模型”。"
+        hint="格式：供应商/模型。"
         required
         value={target}
         onChange={(event) => setTarget(event.target.value)}
@@ -247,7 +245,7 @@ function Rules({ model }: { model: Model }) {
         <>
           <TextField
             label="供应商密钥"
-            placeholder="已保存，填写就会替换"
+            placeholder="已保存，留空则不修改"
             type="password"
             autoComplete="off"
             value={apiKey}
@@ -255,9 +253,7 @@ function Rules({ model }: { model: Model }) {
           />
           <TextField
             label="接口地址"
-            hint={
-              model.api_base ? "可以换成新地址。要恢复官方地址，请删除后重新添加。" : "只有自建或中转服务需要填写。"
-            }
+            hint={model.api_base ? "恢复官方地址需删除后重新添加。" : "仅自建或中转服务需要。"}
             placeholder="https://"
             type="url"
             required={model.api_base !== null}
@@ -271,9 +267,8 @@ function Rules({ model }: { model: Model }) {
   );
 }
 
-function Checks({ model, health }: { model: Model; health: Health | undefined }) {
-  if (!health || health.points.length === 0)
-    return <p className="text-muted-foreground">还没有测试过 {model.name}。点列表里的“测试”，结果会记在这里。</p>;
+function Checks({ health }: { health: Health | undefined }) {
+  if (!health || health.points.length === 0) return <p className="text-muted-foreground">还没有测试记录。</p>;
   return (
     <div className="pb-6">
       <p className="mb-3">
@@ -323,7 +318,7 @@ function Move({ model, channels }: { model: Model; channels: readonly Channel[] 
           />
         )}
       </Field>
-      {model.channel ? null : <Notice tone="warn">模型自己的供应商密钥和接口地址会删除，改用渠道的，不能恢复。</Notice>}
+      {model.channel ? null : <Notice tone="warn">模型自身的供应商密钥和接口地址将被删除，不可恢复。</Notice>}
     </SheetForm>
   );
 }

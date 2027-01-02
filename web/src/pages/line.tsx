@@ -50,7 +50,7 @@ export function KeyLine({ token, scope }: { token: string; scope: Scope }) {
   if (problem) return <LoadError error={problem} />;
   if (key === null)
     return (
-      <Page title="没有这个密钥。" lead="它可能已经被删除。">
+      <Page title="密钥不存在。" lead="可能已被删除。">
         <Back scope={scope} />
       </Page>
     );
@@ -154,7 +154,7 @@ function Line({
   const remove = (id: string) => {
     const before = choice ?? { groups: lane.ids, tags: {} };
     if (before.groups.length === 1) {
-      toast("至少要留一个分组，也可以改回自动");
+      toast("至少保留一个分组");
       return;
     }
     change(without(before, id));
@@ -175,7 +175,7 @@ function Line({
         </>
       }
     >
-      {item.blocked ? <Notice tone="bad">这个密钥已经停用，所有请求都会被拒绝。</Notice> : null}
+      {item.blocked ? <Notice tone="bad">密钥已停用，请求会被拒绝。</Notice> : null}
       <div className="text-muted-foreground -mb-2 flex flex-wrap items-center gap-x-4 gap-y-3">
         {lanes.length > 1 ? (
           <Segmented
@@ -200,9 +200,7 @@ function Line({
           ]}
           onChange={(mode) => change(mode === "auto" ? null : { groups: lane.ids, tags: {} })}
         />
-        <span>
-          {choice ? "拖动图标换顺序。扣款按实际回答的分组倍率算。" : "按管理员排好的顺序走。拖动图标，就改成自己排。"}
-        </span>
+        <span>{choice ? "拖动图标排序，按实际回答的分组倍率扣费。" : "使用管理员设置的顺序。"}</span>
       </div>
       <Track
         item={item}
@@ -217,15 +215,15 @@ function Line({
         onRemove={lane.tag === null ? remove : undefined}
       />
       <div className="grid gap-5 lg:grid-cols-2">
-        <Panel title="刚刚的请求">
+        <Panel title="最近的请求">
           <LiveList
             items={shown}
-            empty={`最近一天，这个密钥没有${lane.tag ? `${lane.tag} 模型的` : ""}请求。用它调用一次，就能看到请求沿线路走。`}
+            empty={`最近一天没有${lane.tag ? ` ${lane.tag} 模型的` : ""}请求。`}
             lead={(request) => <Way item={request} groups={groups} named={false} />}
             title={(request) => <Happened item={request} />}
           />
         </Panel>
-        <Panel title="加到线路上">
+        <Panel title="可添加的分组">
           <Tray groups={rest} onAdd={add} />
         </Panel>
       </div>
@@ -247,16 +245,16 @@ const gone = (id: string): OfferedGroup => ({
 function tell(chain: readonly OfferedGroup[], tag: string | null, isDown: (id: string) => boolean) {
   const what = tag ? `${tag} 请求` : "请求";
   const [first, ...others] = chain;
-  if (!first) return { title: `${what}还没有路可走。`, lead: "从下面点一个分组加进来。" };
+  if (!first) return { title: `${what}没有可用分组。`, lead: "请添加分组。" };
   const up = chain.filter((group) => !isDown(group.id));
   if (up.length === 0)
     return {
-      title: chain.length > 1 ? "这几个分组现在都连不上。" : `${first.name} 现在连不上。`,
-      lead: `${what}会失败，再加一个备用分组会更稳。`,
+      title: chain.length > 1 ? "所有分组均连接异常。" : `${first.name} 连接异常。`,
+      lead: `${what}会失败，建议添加备用分组。`,
     };
-  if (up[0] !== first) return { title: `${first.name} 现在连不上。`, lead: `${what}正在自动改走 ${up[0]!.name}。` };
-  const rest = others.map((group, index) => `${index ? "再失败换" : "失败了换"} ${group.name}`).join("，");
-  return { title: `${what}先走 ${first.name}。`, lead: rest ? `${rest}。` : "它失败时没有备用。" };
+  if (up[0] !== first) return { title: `${first.name} 连接异常。`, lead: `${what}已自动切换到 ${up[0]!.name}。` };
+  const rest = others.map((group) => group.name).join("、");
+  return { title: `${what}优先使用 ${first.name}。`, lead: rest ? `备用 ${rest}。` : "未设置备用分组。" };
 }
 
 function OtherKeys({ keys, token, scope }: { keys: readonly Key[]; token: string; scope: Scope }) {
@@ -279,7 +277,7 @@ function Happened({ item }: { item: Request }) {
     : failed.length > 0
       ? `${failed[0]?.name ?? "不分组"} ${failureKind(failed[0]?.kind ?? null)}，已自动切换`
       : skipped
-        ? `${skipped.name ?? "不分组"} 还没恢复，直接跳过`
+        ? `${skipped.name ?? "不分组"} 未恢复，已跳过`
         : "一次成功";
   return (
     <>
@@ -292,7 +290,7 @@ function Happened({ item }: { item: Request }) {
 }
 
 function Tray({ groups, onAdd }: { groups: readonly OfferedGroup[]; onAdd: (id: string) => void }) {
-  if (groups.length === 0) return <p className="text-muted-foreground border-t py-5">能用的分组都在线路上了。</p>;
+  if (groups.length === 0) return <p className="text-muted-foreground border-t py-5">已添加全部可用分组。</p>;
   return (
     <ul className="grid gap-2 pb-1.5">
       {groups.map((group) => (

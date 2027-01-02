@@ -32,8 +32,8 @@ export function Announcements() {
   const showing = data?.filter((item) => stateOf(item) === "now").length ?? 0;
   return (
     <Page
-      title={!data ? "公告。" : showing > 0 ? `用户现在能看到 ${count(showing)} 条公告。` : "现在没有公告。"}
-      lead={data ? "新发布的会出现在每个人的页面顶上，看过就收起。" : "正在读取。"}
+      title={!data ? "公告。" : showing > 0 ? `${count(showing)} 条公告展示中。` : "现在没有公告。"}
+      lead={data ? "新发布的会出现在每个人的页面顶上。" : "正在读取。"}
       actions={<Button onClick={() => setOpen("new")}>发布公告</Button>}
     >
       {error ? <LoadError error={error} /> : null}
@@ -106,7 +106,7 @@ function Edit({ target, onClose }: { target: Announcement | null; onClose: () =>
     <FormDialog
       wide
       title={target ? "修改公告" : "发布公告"}
-      lead={target ? "保存后，每个人会重新看到它。" : undefined}
+      lead={target ? "保存后会重新向所有用户展示。" : undefined}
       art={art}
       artHeight={96}
       submit={target ? "保存" : starts && exact(starts)! > new Date().toISOString() ? "到时间自动发布" : "发布"}
@@ -126,7 +126,7 @@ function Edit({ target, onClose }: { target: Announcement | null; onClose: () =>
       after={
         target ? (
           <Danger
-            text="以后用不到这条公告"
+            text="删除公告"
             action="删除"
             question="删除后不能恢复。"
             onConfirm={async () => {
@@ -154,7 +154,7 @@ function Edit({ target, onClose }: { target: Announcement | null; onClose: () =>
           value={level}
           options={[
             ["info", "普通"],
-            ["warning", "重要，用红色"],
+            ["warning", "重要"],
           ]}
           onChange={setLevel}
         />
@@ -162,14 +162,14 @@ function Edit({ target, onClose }: { target: Announcement | null; onClose: () =>
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField
           label="开始时间"
-          hint="留空就是马上。"
+          hint="留空则立即开始。"
           type="datetime-local"
           value={starts}
           onChange={(event) => setStarts(event.target.value)}
         />
         <TextField
           label="结束时间"
-          hint="留空就是一直展示。"
+          hint="留空则一直展示。"
           error={backwards ? "结束时间要晚于开始时间。" : null}
           type="datetime-local"
           value={ends}
@@ -212,7 +212,7 @@ function MarkdownField({
         />
       </div>
       {view === "write" ? (
-        <Field label={<span className="sr-only">{label}</span>} hint="支持 Markdown：**加粗**、- 列表、[文字](网址)。">
+        <Field label={<span className="sr-only">{label}</span>} hint="支持 Markdown。">
           {(id) => (
             <Textarea
               id={id}
@@ -230,7 +230,7 @@ function MarkdownField({
               <Prose text={value} />
             </Suspense>
           ) : (
-            <p className="text-muted-foreground">还没有写内容。</p>
+            <p className="text-muted-foreground">暂无内容。</p>
           )}
         </div>
       )}
@@ -260,10 +260,7 @@ function GuideText() {
   };
   return (
     <section aria-label="接入说明" className="border-t pt-8">
-      <h2 className="text-xl font-semibold">接入说明</h2>
-      <p className="text-muted-foreground mt-1 mb-5 max-w-[70ch]">
-        地址、密钥和常用工具的设置已经自动写好。这里补充你们自己的内容，例如哪些模型适合做什么、遇到问题找谁。
-      </p>
+      <h2 className="mb-4 text-xl font-semibold">接入说明</h2>
       <div className="max-w-[760px]">
         <MarkdownField label="补充内容" value={draft ?? saved} limit={50_000} onChange={setDraft} />
       </div>

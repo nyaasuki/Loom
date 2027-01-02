@@ -137,12 +137,12 @@ export function Logs({
     ? "，正在读取。"
     : sum("requests") === 0
       ? filtered
-        ? "换一个筛选条件试试。"
-        : "用密钥调用一次模型，几秒后就会出现在这里。"
+        ? ""
+        : ""
       : [
-          sum("moved") > 0 ? `${count(sum("moved"))} 次自动换了分组` : null,
+          sum("moved") > 0 ? `${count(sum("moved"))} 次自动切换分组` : null,
           sum("failed") > 0 ? `${count(sum("failed"))} 次失败` : "没有失败",
-          `花了 ${money(sum("spend"))}。`,
+          `花费 ${money(sum("spend"))}。`,
         ]
           .filter(Boolean)
           .join("，");
@@ -202,7 +202,7 @@ export function Logs({
           只看失败
         </Chip>
         <span className="text-muted-foreground ml-auto text-[15px] max-md:w-full">
-          一个点是{per > 1 ? ` ${count(per)} 次` : "一次"}请求，蓝点换过分组，红点失败了
+          每点 {count(per)} 次请求，蓝色为切换过分组，红色为失败
         </span>
       </div>
       {list.data ? (
@@ -401,7 +401,7 @@ function Detail({ item, scope, groups }: { item: Request; scope: Scope; groups: 
 
 const failureMessage = (item: Request, scope: Scope) => {
   const message = item.error?.message ?? "";
-  return (scope === "all" ? message : translate(message)) || "没有记录原因。";
+  return (scope === "all" ? message : translate(message)) || "未记录原因。";
 };
 
 function Trace({ item, scope, groups }: { item: Request; scope: Scope; groups: readonly Named[] | undefined }) {

@@ -166,7 +166,7 @@ async function makeKey(page, name, button = "新建密钥") {
   await dialog.locator("button[type=submit]").click();
   await dialog.getByText("完整的密钥只显示这一次").waitFor();
   const key = await dialog.locator("code").first().innerText();
-  await dialog.getByRole("button", { name: "存好了，去排线路" }).click();
+  await dialog.getByRole("button", { name: "设置线路" }).click();
   await page.waitForURL(/\/keys\/[0-9a-f]+$/);
   return key;
 }
@@ -192,7 +192,7 @@ async function changeModel(page) {
   const row = item(page, name);
   await visit(page, "admin-models", "/admin/models");
   const add = await open(page, "添加模型");
-  await add.getByLabel("名称，用户调用时填这个").fill(name);
+  await add.getByLabel("名称（调用时使用）").fill(name);
   await add.getByLabel("供应商模型").fill("openai/gpt-4o");
   await add.getByLabel("供应商密钥").fill("not-a-real-key");
   await add.getByLabel("接口地址（可选）").fill("http://127.0.0.1:9/v1");
@@ -274,7 +274,7 @@ async function useGroups(admin, user) {
   await visit(admin, "admin-channels-before", "/admin/channels");
   for (const [channel, answer] of channels) {
     const dialog = await open(admin, "添加渠道");
-    await dialog.getByLabel("名称，只有管理员能看到").fill(channel);
+    await dialog.getByLabel("名称（仅管理员可见）").fill(channel);
     await dialog.getByRole("group", { name: "图标" }).getByRole("radio").last().click();
     await dialog.getByLabel("上传图片").setInputFiles({
       name: "icon.png",
@@ -286,7 +286,7 @@ async function useGroups(admin, user) {
     await snap(admin, "admin-add-channel");
     await dialog.locator("button[type=submit]").click();
     // Its models follow in the same place.
-    const lines = dialog.getByLabel("手动添加，一行一个");
+    const lines = dialog.getByLabel("手动添加（每行一个）");
     await lines.or(item(admin, channel)).first().waitFor();
     if (!(await lines.isVisible())) await open(admin, `${channel} 的模型`);
     await lines.fill(`${name} = gpt-4o`);
@@ -306,7 +306,7 @@ async function useGroups(admin, user) {
     [closed, "1", channels[1][0], false, "Azure"],
   ]) {
     const dialog = await open(admin, "新建分组");
-    await dialog.getByLabel("名称，用户能看到").fill(group);
+    await dialog.getByLabel("名称（用户可见）").fill(group);
     await dialog.getByLabel("搜索图标").fill(brand);
     await dialog.getByRole("button", { name: brand, exact: true }).click();
     await dialog.getByLabel("价格倍率，数字").fill(ratio);
@@ -471,7 +471,7 @@ async function followProvider(admin) {
   try {
     await visit(admin, "admin-channels-before-provider", "/admin/channels");
     const dialog = await open(admin, "添加渠道");
-    await dialog.getByLabel("名称，只有管理员能看到").fill(name);
+    await dialog.getByLabel("名称（仅管理员可见）").fill(name);
     await dialog.getByLabel("接口地址（可选）").fill(address);
     await dialog.getByLabel("供应商密钥").fill("wrong");
     await dialog.locator("button[type=submit]").click();
@@ -497,7 +497,7 @@ async function followProvider(admin) {
 
     const follow = sheet(admin).getByRole("switch", { name: /自动更新上游模型/ });
     await follow.click();
-    await sheet(admin).getByText("还没有变化").waitFor();
+    await sheet(admin).getByText("无变化").waitFor();
     assert.equal(await item(admin, "claude-sonnet-4-5").count(), 0, "a model left out is not added");
     for (const model of ["gpt-4o", "loom-e2e-unpriced"]) {
       await sheet(admin)
@@ -509,9 +509,9 @@ async function followProvider(admin) {
       await gone(item(admin, model));
     }
     await follow.click();
-    await sheet(admin).getByText("打开后先添加全部模型").waitFor();
+    await sheet(admin).getByText("开启后立即添加全部模型").waitFor();
     await follow.click();
-    await sheet(admin).getByText("新增 3 个（1 个没有价格，先停用）").first().waitFor();
+    await sheet(admin).getByText("新增 3 个（1 个没有价格，已停用）").first().waitFor();
     await item(admin, "loom-e2e-unpriced").getByText("没有价格，已停用").waitFor();
     await snap(admin, "admin-provider-followed");
     await close(admin);
@@ -568,18 +568,18 @@ async function registerWithCodes(admin) {
   const visitorEmail = `loom-e2e-visitor-${Date.now()}@example.com`;
   await visit(admin, "admin-codes-empty", "/admin/codes");
   await part(admin, "凭兑换码").click();
-  await admin.getByText("有兑换码的人可以在登录页注册").waitFor();
+  await admin.getByText("注册时必须填写兑换码").waitFor();
   const dialog = await open(admin, "生成兑换码");
   await enterAmount(dialog, "每个多少钱", "4");
   await dialog.getByLabel("生成几个").fill("3");
-  await dialog.getByLabel("备注，只有管理员能看到").fill(visitorEmail);
+  await dialog.getByLabel("备注（仅管理员可见）").fill(visitorEmail);
   await dialog.locator("button[type=submit]").click();
   const [first, second] = (await admin.getByRole("textbox", { name: "兑换码" }).inputValue()).split("\n");
   await admin.getByRole("button", { name: "我已经存好了" }).click();
 
   const visitor = await openPage({ reducedMotion: "no-preference" });
   await visitor.goto(`${url}/loom/login`);
-  await visitor.getByRole("link", { name: "没有账号，去注册" }).click();
+  await visitor.getByRole("link", { name: "注册账号" }).click();
   await visitor.getByRole("heading", { name: "注册 Loom" }).waitFor();
   await visitor.getByLabel("邮箱", { exact: true }).fill(visitorEmail);
   await visitor.getByLabel("密码").fill(`Own-${crypto.randomUUID()}`);
@@ -615,7 +615,7 @@ async function registerWithCodes(admin) {
   await admin.getByText("注册方式已保存").first().waitFor();
   await visitor.context().clearCookies();
   await visitor.goto(`${url}/loom/register`);
-  await visitor.getByText("现在不开放注册").waitFor();
+  await visitor.getByText("暂未开放注册").waitFor();
 
   await deleteUser(admin, visitorEmail, visitorEmail);
 }
@@ -641,7 +641,7 @@ async function administratorsOwnUse(admin) {
   await signIn(boss, bossEmail, ownPassword);
   await boss.waitForURL("**/loom/admin");
   await boss.getByRole("link", { name: "我的", exact: true }).click();
-  await boss.getByRole("heading", { name: /你的额度不限/ }).waitFor();
+  await boss.getByRole("heading", { name: /不限额度/ }).waitFor();
 
   await visit(boss, "boss-keys", "/keys");
   const key = await makeKey(boss, bossKey);
@@ -697,7 +697,7 @@ async function useTeam(admin, user) {
   await user.getByRole("link", { name: "团队密钥" }).click();
   await user.waitForURL(/\/teams\/[^/]+$/);
   await user.reload(); // Someone else's top-up reaches an open page only with its next refresh, up to 30 seconds later.
-  await user.getByRole("heading", { name: /团队还有/ }).waitFor();
+  await user.getByRole("heading", { name: /团队余额/ }).waitFor();
   await item(user, teamKey).waitFor();
   await snap(user, "user-team");
   for (const [name, text] of [
@@ -807,7 +807,7 @@ async function runOut(admin, user, key) {
   const refused = await chat(key);
   assert(refused.status >= 400, `a user without balance is refused, got ${refused.status}`);
   await visit(user, "user-overview-empty", "/");
-  await user.getByText("你的余额用完了。").waitFor();
+  await user.getByText("余额已用完。").waitFor();
   await visit(user, "user-chat-refused", "/chat");
   expectedFailure = true;
   await ask(user, "你好");

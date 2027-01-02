@@ -103,8 +103,8 @@ export function ChangesView({
       }),
     );
   }, [byDay]);
-  const title = byDay ? `最近 ${DAYS} 天一共充值 ${money(added)}。` : "余额流水。";
-  const lead = byDay ? `扣减 ${money(taken)}${scope === "all" ? "，每一笔都记着是谁操作的" : ""}。` : "正在读取。";
+  const title = byDay ? `最近 ${DAYS} 天充值 ${money(added)}。` : "余额流水。";
+  const lead = byDay ? `扣减 ${money(taken)}。` : "正在读取。";
   return (
     <LedgerPage scope={scope} userId={userId} title={title} lead={lead} draw={draw} days={byDay && [...byDay.keys()]}>
       {children}
@@ -146,12 +146,12 @@ export function UserLedgerView({ actions, children }: { actions?: ReactNode; chi
   const title = !balance
     ? "余额流水。"
     : available === null
-      ? "你不限额度。"
-      : `余额还有 ${money(Math.max(0, available))}。`;
+      ? "不限额度。"
+      : `可用余额 ${money(Math.max(0, available))}。`;
   const lead = !byDay
     ? "正在读取。"
     : changes > 0
-      ? `最近 ${DAYS} 天变动 ${changes} 次，进账 ${money(added)}。${available === null ? "" : "蓝色是进来的钱。"}`
+      ? `最近 ${DAYS} 天变动 ${changes} 次，充值 ${money(added)}。`
       : `最近 ${DAYS} 天没有充值或调整。`;
   return (
     <LedgerPage
@@ -267,11 +267,7 @@ function LedgerPage({
           </ul>
           {data.items.length === 0 ? (
             <p className="text-muted-foreground border-t py-10">
-              {filtered
-                ? "没有符合条件的流水。"
-                : scope === "mine"
-                  ? "还没有余额变动。充值或兑换后会显示在这里。"
-                  : "还没有余额变动。"}
+              {filtered ? "没有符合条件的流水。" : scope === "mine" ? "还没有余额变动。" : "还没有余额变动。"}
             </p>
           ) : null}
           <Pages page={page} total={data.total} onPage={setPage} />

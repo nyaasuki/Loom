@@ -15,7 +15,7 @@ export function ForgotPassword() {
   const [email, setEmail] = useState("");
   const ask = useMutation({ mutationFn: () => actions.forgotPassword(email.trim()) });
   return (
-    <SignedOutPage title="找回密码" lead="填注册时的邮箱，我们发一个链接过去。">
+    <SignedOutPage title="找回密码">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {
@@ -35,14 +35,14 @@ export function ForgotPassword() {
         {ask.error ? <Notice tone="bad">{ask.error.message}</Notice> : null}
         {ask.isSuccess ? (
           <Notice tone="good">
-            如果这个邮箱注册过，邮件几分钟内就到，链接 30 分钟内有效。没收到时，看看垃圾邮件，一分钟后可以再发一次。
+            如果该邮箱已注册，将收到重置链接，30 分钟内有效。请同时检查垃圾邮件，一分钟后可重新发送。
           </Notice>
         ) : null}
         <Button type="submit" tone="primary" size="lg" className="mt-2" busy={ask.isPending}>
           {ask.isSuccess ? "再发一次" : "发送链接"}
         </Button>
         <Link to="/login" className={link}>
-          想起来了，去登录
+          返回登录
         </Link>
       </form>
     </SignedOutPage>
@@ -62,10 +62,10 @@ export function ResetPassword() {
   const mismatch = repeat !== "" && repeat !== password;
   if (!token || save.isSuccess)
     return (
-      <SignedOutPage title={token ? "密码已经改好。" : "这个链接不完整。"}>
+      <SignedOutPage title={token ? "密码已修改。" : "链接不完整。"}>
         <div className="flex flex-col gap-4">
           <p className="text-center">
-            {token ? "其他设备都已退出，用新密码登录吧。" : "请从邮件里重新打开链接，或者重新申请一封。"}
+            {token ? "其他设备已退出，请使用新密码登录。" : "请从邮件中重新打开链接，或重新申请。"}
           </p>
           <Link to={token ? "/login" : "/forgot-password"} className={link}>
             {token ? "去登录" : "重新申请"}
@@ -74,7 +74,7 @@ export function ResetPassword() {
       </SignedOutPage>
     );
   return (
-    <SignedOutPage title="设置新密码" lead="改好以后，其他设备都会退出。">
+    <SignedOutPage title="设置新密码" lead="修改后其他设备将退出登录。">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

@@ -37,7 +37,7 @@ export function LiveList({
       ),
     );
   }, [top]);
-  if (!items) return <p className="text-muted-foreground py-4">正在读取最近的请求。</p>;
+  if (!items) return <p className="text-muted-foreground py-4">正在读取。</p>;
   if (items.length === 0) return <p className="text-muted-foreground border-t py-5">{empty}</p>;
   return (
     <ul ref={list} className="overflow-hidden">

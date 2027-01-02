@@ -39,16 +39,12 @@ export function AdminPayments() {
         {error ? <LoadError error={error} /> : <Loading />}
       </Page>
     );
-  const title = enabled
-    ? `用户付 ${price}，余额加 $1。`
-    : now.configured
-      ? "还差一步，填上站点网址。"
-      : "在线支付没有开启。";
+  const title = enabled ? `用户付 ${price}，余额加 $1。` : now.configured ? "站点网址未设置。" : "在线支付未开启。";
   const lead = enabled
-    ? `每次可以充 ${money(now.minimum)} 到 ${money(now.maximum)}。`
+    ? `单次充值 ${money(now.minimum)} 到 ${money(now.maximum)}。`
     : now.configured
-      ? "在那之前，用户看不到充值入口。"
-      : "用户现在看不到充值入口，填好 Stripe 密钥就会出现。";
+      ? "用户端不显示充值入口。"
+      : "用户端不显示充值入口。";
   return (
     <Page title={title} lead={lead}>
       <Stage label={`${title}${lead}`} draw={draw} className="h-[clamp(160px,26vh,250px)]" />
@@ -108,10 +104,7 @@ function StripePart({ saved }: { saved: StripeSettings }) {
   const sample = list[0] ?? low;
   return (
     <>
-      <Part
-        title="Stripe"
-        text="密钥在 Stripe 后台的“开发者 / API 密钥”里。建议新建受限密钥，只给 Checkout Sessions 的写入权限。"
-      >
+      <Part title="Stripe" text="建议使用受限密钥，仅授予 Checkout Sessions 写入权限。">
         <form
           id="stripe"
           className="flex max-w-[640px] flex-col gap-4"
@@ -129,9 +122,11 @@ function StripePart({ saved }: { saved: StripeSettings }) {
             title="以 sk_ 或 rk_ 开头"
             required={!saved.configured}
             placeholder={
-              saved.configured ? `现在是 ${saved.key_hint ?? "已保存的密钥"}，不改就留空` : "sk_live_ 或 rk_live_ 开头"
+              saved.configured
+                ? `现在是 ${saved.key_hint ?? "已保存的密钥"}，留空则不修改`
+                : "sk_live_ 或 rk_live_ 开头"
             }
-            hint="以 test 开头的密钥只能用来试，不会真的收钱。"
+            hint="test 密钥仅用于测试，不会实际扣款。"
             value={secret}
             onChange={(event) => setSecret(event.target.value)}
           />
@@ -141,14 +136,13 @@ function StripePart({ saved }: { saved: StripeSettings }) {
             autoComplete="off"
             pattern="whsec_\S+"
             title="以 whsec_ 开头"
-            placeholder={saved.has_webhook_secret ? "已保存，不改就留空" : "whsec_ 开头"}
-            hint="有了它，用户付完钱关掉页面也能马上到账。"
+            placeholder={saved.has_webhook_secret ? "已保存，留空则不修改" : "whsec_ 开头"}
             value={signing}
             onChange={(event) => setSigning(event.target.value)}
           />
         </form>
       </Part>
-      <Part title="收多少钱" text="余额一直是美元。这里决定用户用什么货币付，付多少。">
+      <Part title="价格与金额">
         <div className="flex max-w-[640px] flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="收款货币">
@@ -193,13 +187,13 @@ function StripePart({ saved }: { saved: StripeSettings }) {
           </div>
           <TextField
             form="stripe"
-            label="常用金额，用逗号分开，最多 8 个"
+            label="常用金额（逗号分隔，最多 8 个）"
             placeholder="10，50，100"
             error={
               wrong !== undefined
                 ? Number.isNaN(wrong)
-                  ? "只能填数字。"
-                  : `$${wrong} 不在最少和最多之间。`
+                  ? "只能填写数字。"
+                  : `$${wrong} 超出单次充值范围。`
                 : list.length > 8
                   ? "最多 8 个。"
                   : null
@@ -218,7 +212,7 @@ function StripePart({ saved }: { saved: StripeSettings }) {
           ) : null}
           {save.error ? <Notice tone="bad">{save.error.message}</Notice> : null}
           {test.error ? <Notice tone="bad">{test.error.message}</Notice> : null}
-          {test.isSuccess ? <Notice tone="good">密钥可以用，Stripe 有回应。</Notice> : null}
+          {test.isSuccess ? <Notice tone="good">连接正常。</Notice> : null}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="submit"
@@ -255,14 +249,7 @@ function StripePart({ saved }: { saved: StripeSettings }) {
 
 function WebhookHelp({ url, ready }: { url: string; ready: boolean }) {
   return (
-    <Part
-      title="Webhook"
-      text={
-        ready
-          ? "已经设置好。用户付完钱，Stripe 会马上通知 Loom。"
-          : "可以不设置。用户回到页面时会核对，没回来的由后台定时核对。"
-      }
-    >
+    <Part title="Webhook" text={ready ? "已设置。" : "可选。未设置时由后台定时核对到账。"}>
       <div className="flex max-w-[640px] flex-col gap-4">
         <CopyField label="在 Stripe 的“开发者 / Webhook”里添加这个地址" value={url} />
         <CopyField label="订阅这三个事件" value={EVENTS.join("\n")} />

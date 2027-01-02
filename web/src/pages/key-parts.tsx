@@ -83,11 +83,11 @@ export function CreateKey({
 
   if (created) {
     return (
-      <Dialog title="密钥已建好" art={art} onClose={onClose}>
+      <Dialog title="密钥已创建" art={art} onClose={onClose}>
         <div className="flex flex-col gap-4 pb-6">
-          <p>完整的密钥只显示这一次，现在就存好它。</p>
+          <p>完整的密钥只显示这一次，请立即保存。</p>
           <CopyField label={name} value={created.key} />
-          <CopyField label="接口地址，兼容 OpenAI" value={`${window.location.origin}/v1`} />
+          <CopyField label="接口地址（兼容 OpenAI）" value={`${window.location.origin}/v1`} />
           <Button
             size="lg"
             className="mt-3"
@@ -96,7 +96,7 @@ export function CreateKey({
               onLine(created.token);
             }}
           >
-            存好了，去排线路
+            设置线路
           </Button>
         </div>
       </Dialog>
@@ -128,7 +128,7 @@ export function CreateKey({
         setCreated({ key: made.key, token: made.token });
       }}
     >
-      {forUser ? <UserPicker value={userId} hint="花费从这个用户的余额扣除。" onChange={setUserId} /> : null}
+      {forUser ? <UserPicker value={userId} hint="花费从该用户的余额扣除。" onChange={setUserId} /> : null}
       <NameField value={name} onChange={setName} />
       <CapField value={cap} team={team !== undefined} onChange={setCap} />
       <Field label="有效期">
@@ -156,7 +156,7 @@ const CapField = ({ value, team, onChange }: { value: string; team: boolean; onC
   <TextField
     label="花费上限"
     before="$"
-    placeholder={team ? "不填就只受团队余额限制" : "不填就只受余额限制"}
+    placeholder={team ? "留空则只受团队余额限制" : "留空则只受余额限制"}
     type="number"
     min="0.01"
     step="any"
@@ -207,9 +207,9 @@ export function EditKey({ target, own: mine = false, onClose }: { target: Key; o
       }}
       after={
         <Danger
-          text="不再使用这个密钥"
+          text="删除密钥"
           action="删除"
-          question="用它的应用会立即无法访问，不能恢复。"
+          question="立即失效，不可恢复。"
           onConfirm={async () => {
             await actions.deleteKey(target);
             await refreshKeys(client);
@@ -222,7 +222,7 @@ export function EditKey({ target, own: mine = false, onClose }: { target: Key; o
         <UserPicker
           value={userId}
           none={target.user_id ? undefined : "不绑定"}
-          hint="花费从这个用户的余额扣除。没有绑定用户的密钥不受余额限制。"
+          hint="花费从该用户的余额扣除。未绑定时不受余额限制。"
           onChange={setUserId}
         />
       )}

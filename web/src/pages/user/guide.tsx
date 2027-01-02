@@ -38,11 +38,11 @@ export function Guide() {
   const draw = useMemo(() => (data ? address(host) : null), [data, host]);
   return (
     <Page
-      title="换个地址，就能接进来。"
-      lead="支持 OpenAI、Anthropic 和 Google 接口的工具都能用，也能调用决策模型。"
+      title="接入说明。"
+      lead="兼容 OpenAI、Anthropic 和 Google 接口。"
       actions={
         <Button variant="secondary" asChild>
-          <Link to="/keys">去拿密钥</Link>
+          <Link to="/keys">查看密钥</Link>
         </Button>
       }
     >
@@ -75,7 +75,7 @@ export function Guide() {
         </div>
       </section>
       {data?.text ? (
-        <Panel title="管理员的补充说明">
+        <Panel title="补充说明">
           <Suspense fallback={<Loading />}>
             <Prose text={data.text} className="max-w-[80ch] border-t pt-4 pb-3" />
           </Suspense>

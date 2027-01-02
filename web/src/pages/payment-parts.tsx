@@ -14,7 +14,7 @@ import { Loading, LoadError, Pages } from "@/ui/table";
 
 export const paymentStates: Record<Payment["status"], readonly [string, PatternName, string]> = {
   open: ["还没付款", "rest", "text-muted-foreground"],
-  processing: ["付了，还没到账", "pulse", "text-brand"],
+  processing: ["待到账", "pulse", "text-brand"],
   paid: ["已入账", "check", "text-brand"],
   failed: ["付款失败", "cross", "text-destructive"],
   expired: ["已过期", "minus", "text-muted-foreground"],
@@ -63,7 +63,7 @@ export function Payments({ scope }: { scope: "mine" | "all" }) {
           </ul>
           {data.items.length === 0 ? (
             <p className="text-muted-foreground border-t py-10">
-              {status ? "没有这种状态的充值。" : "还没有人在线充值。"}
+              {status ? "没有符合条件的充值。" : "还没有在线充值。"}
             </p>
           ) : null}
           <Pages page={page} total={data.total} onPage={setPage} />

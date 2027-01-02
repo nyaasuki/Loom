@@ -15,7 +15,7 @@ export const tools: readonly {
   {
     id: "curl",
     name: "命令行",
-    note: "先试一次，能收到回答就说明接通了。",
+    note: "用于验证连接。",
     snippets: ({ root, model }) => [
       {
         file: "终端",
@@ -29,7 +29,7 @@ export const tools: readonly {
   {
     id: "claude-code",
     name: "Claude Code",
-    note: "设置好以后，在同一个终端里运行 claude。",
+    note: "设置后在同一终端运行 claude。",
     snippets: ({ root, model }) => [
       {
         file: "终端",
@@ -42,7 +42,7 @@ export ANTHROPIC_MODEL="${model}"`,
   {
     id: "codex",
     name: "Codex",
-    note: "密钥放在环境变量里，配置文件只写变量名。",
+    note: "密钥通过环境变量传入。",
     snippets: ({ root, model }) => [
       {
         file: "~/.codex/config.toml",
@@ -61,7 +61,7 @@ wire_api = "responses"`,
   {
     id: "opencode",
     name: "OpenCode",
-    note: "要用其他模型，就在 models 里多写几个名称。",
+    note: "可在 models 中添加其他模型。",
     snippets: ({ root, model }) => [
       {
         file: "opencode.json",
@@ -89,7 +89,7 @@ wire_api = "responses"`,
   {
     id: "python",
     name: "Python",
-    note: "用 OpenAI 官方的库，只改地址和密钥。",
+    note: "使用 OpenAI 官方 SDK。",
     snippets: ({ root, model }) => [
       {
         file: "main.py",
@@ -107,7 +107,7 @@ print(answer.choices[0].message.content)`,
   {
     id: "node",
     name: "Node.js",
-    note: "用 OpenAI 官方的库，只改地址和密钥。",
+    note: "使用 OpenAI 官方 SDK。",
     snippets: ({ root, model }) => [
       {
         file: "main.mjs",
@@ -125,7 +125,7 @@ console.log(answer.choices[0].message.content);`,
   {
     id: "google",
     name: "Google SDK",
-    note: "用谷歌官方的库，只改地址和密钥。不是谷歌的模型也能这样调用。",
+    note: "使用 Google 官方 SDK，也可调用其他厂商的模型。",
     snippets: ({ root, model }) => [
       {
         file: "main.py",
@@ -148,7 +148,7 @@ console.log(answer.text);`,
   {
     id: "decisions",
     name: "决策模型",
-    note: "决策模型不聊天，只回答是非、单选和打分题，并给出概率。Python 用 typesafe-sdk 这个库。",
+    note: "用于是非、单选和打分，返回概率。Python 使用 typesafe-sdk。",
     decides: true,
     snippets: ({ root, model }) => [
       {

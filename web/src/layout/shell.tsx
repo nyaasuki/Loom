@@ -176,7 +176,7 @@ function CalmNotice() {
   if (!calm || field.motion() !== "system") return null;
   return (
     <p className="gutter text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1">
-      你的系统关闭了动画，所以现在是静态画面。
+      系统已关闭动画，当前为静态画面。
       <Button variant="link" onClick={() => field.setMotion("on")}>
         打开动画
       </Button>

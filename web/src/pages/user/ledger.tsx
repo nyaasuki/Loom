@@ -60,7 +60,7 @@ function Pay({ terms, available, onClose }: { terms: PaymentTerms; available: nu
   return (
     <FormDialog
       title="在线充值"
-      lead={`现在可用 ${money(Math.max(0, available))}`}
+      lead={`可用余额 ${money(Math.max(0, available))}`}
       art={art}
       submit={valid ? `去付款，${price}` : `请选 ${money(terms.minimum)} 到 ${money(terms.maximum)}`}
       disabled={!valid}
@@ -82,7 +82,7 @@ function Pay({ terms, available, onClose }: { terms: PaymentTerms; available: nu
       />
       <p className="text-muted-foreground text-[15px]">
         {terms.currency === "usd" ? "" : `$1 余额收 ${inCurrency(terms.rate, terms.currency)}。`}
-        付款在 Stripe 的页面完成，Loom 看不到你的卡号。付完会自动回到这里。
+        付款由 Stripe 处理，本站不保存卡号。
       </p>
     </FormDialog>
   );
@@ -121,7 +121,7 @@ function Returned({ id, cancelled, onDone }: { id: string; cancelled: boolean; o
       <Notice tone="good">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span>
-            <b className="font-semibold">{money(data.credit)} 已经到账。</b>
+            <b className="font-semibold">{money(data.credit)} 已到账。</b>
           </span>
           {close}
         </div>
@@ -131,7 +131,7 @@ function Returned({ id, cancelled, onDone }: { id: string; cancelled: boolean; o
     return (
       <Notice tone="bad">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {data.status === "expired" ? "这笔付款已经过期，没有扣款。" : "付款没有成功，没有扣款。"}
+          {data.status === "expired" ? "付款已过期，未扣款。" : "付款失败，未扣款。"}
           {close}
         </div>
       </Notice>
@@ -140,7 +140,7 @@ function Returned({ id, cancelled, onDone }: { id: string; cancelled: boolean; o
     return (
       <Notice tone="warn">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          你取消了付款，没有扣款。
+          付款已取消，未扣款。
           {close}
         </div>
       </Notice>
@@ -152,8 +152,8 @@ function Returned({ id, cancelled, onDone }: { id: string; cancelled: boolean; o
           {error
             ? `没有查到这笔付款：${error.message}`
             : data?.status === "processing"
-              ? "银行还在处理，到账后余额会自动增加，不用再付一次。"
-              : "还没有收到付款。如果你已经付了，几分钟后会自动到账。"}
+              ? "银行处理中，到账后自动计入余额，请勿重复付款。"
+              : "尚未收到付款。如已付款，几分钟内自动到账。"}
           {close}
         </div>
       </Notice>
@@ -161,7 +161,7 @@ function Returned({ id, cancelled, onDone }: { id: string; cancelled: boolean; o
   return (
     <div role="status" className="bg-brand-soft flex items-center gap-3.5 rounded-[20px] px-5 py-3.5">
       <Glyph mark={mark} size={19} className="turning text-brand" />
-      正在向 Stripe 核对这笔付款。
+      正在核对付款。
     </div>
   );
 }

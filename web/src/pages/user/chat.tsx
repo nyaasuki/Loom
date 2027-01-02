@@ -38,7 +38,7 @@ type Turn = ChatMessage & {
 function explain(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const capped = error instanceof ApiError && /budget/i.test(message);
-  return capped ? "这次登录的对话额度已用完。退出后重新登录，就能继续。" : message;
+  return capped ? "本次登录的对话额度已用完，重新登录后可继续。" : message;
 }
 
 /** The model's name fills the room until someone speaks. */
@@ -147,8 +147,8 @@ export function Chat() {
 
   return (
     <Page
-      title="直接和模型对话。"
-      lead={isAdmin ? "你的额度不限，花费照样记账。" : "费用从你的余额扣。"}
+      title="对话。"
+      lead={isAdmin ? undefined : "费用从余额扣除。"}
       actions={
         <>
           <Select
@@ -191,7 +191,7 @@ export function Chat() {
       }
     >
       {loadError ? <LoadError error={loadError} /> : null}
-      {offered && models.length === 0 ? <Notice tone="warn">还没有可以对话的模型，请联系管理员开放。</Notice> : null}
+      {offered && models.length === 0 ? <Notice tone="warn">没有可用的对话模型，请联系管理员。</Notice> : null}
       {guided ? (
         <Textarea
           aria-label="系统提示词"
@@ -226,7 +226,7 @@ export function Chat() {
         <Textarea
           aria-label="消息"
           rows={1}
-          placeholder="问点什么，按 Enter 发送"
+          placeholder="输入消息，按 Enter 发送"
           className="max-h-40"
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -253,7 +253,7 @@ export function Chat() {
               offer.fee > 0 ? `，每次请求另加 ${money(offer.fee)}` : ""
             }。`
           : ""}
-        {isAdmin ? "" : "每次登录最多试用 $1。"}对话只留在这个页面，刷新就会清空。
+        {isAdmin ? "" : "每次登录最多 $1。"}对话不保存，刷新后清空。
       </p>
     </Page>
   );

@@ -26,7 +26,7 @@ export function SiteAddress({ saved }: { saved: string }) {
     },
   });
   return (
-    <Part title="站点网址" text="用户从哪里打开 Loom。邮件里的链接、付款后返回的页面都用它。">
+    <Part title="站点网址">
       <form
         className="flex max-w-md flex-col gap-3"
         onSubmit={(event) => {
@@ -34,7 +34,7 @@ export function SiteAddress({ saved }: { saved: string }) {
           save.mutate();
         }}
       >
-        {saved ? null : <Notice tone="warn">还没有保存，邮件和在线支付要等它保存后才能用。</Notice>}
+        {saved ? null : <Notice tone="warn">未保存，邮件和在线支付不可用。</Notice>}
         <TextField
           label="网址"
           type="url"

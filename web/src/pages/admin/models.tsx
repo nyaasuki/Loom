@@ -60,9 +60,9 @@ export function AdminModels() {
         !data
           ? "正在读取。"
           : data.length === 0
-            ? "在渠道里批量添加最方便，也可以在这里单独添加。"
-            : `${names < on.length ? `它们来自 ${count(on.length)} 个接口。` : ""}${
-                unpriced ? `${count(unpriced)} 个没有价格。` : "价格都齐了。"
+            ? "可在渠道中批量添加。"
+            : `${names < on.length ? `共 ${count(on.length)} 个接口。` : ""}${
+                unpriced ? `${count(unpriced)} 个没有价格。` : "均已定价。"
               }`
       }
       actions={
@@ -271,7 +271,7 @@ function Habits({ everyHours }: { everyHours: number | null }) {
         <span>
           拒绝没有价格的模型
           <span className="text-muted-foreground block text-sm">
-            {refused ? "没有价格的模型现在会直接拒绝请求。" : "现在没有价格的模型可以免费调用。"}
+            {refused ? "已开启，无价格的模型会被拒绝。" : "未开启，无价格的模型可免费调用。"}
           </span>
         </span>
         <Switch
@@ -284,7 +284,7 @@ function Habits({ everyHours }: { everyHours: number | null }) {
       <div className={cn(row, "border-t")}>
         <span>
           定时测试全部模型
-          <span className="text-muted-foreground block text-sm">每次会向供应商发真实请求，可能产生少量费用。</span>
+          <span className="text-muted-foreground block text-sm">向供应商发送真实请求，可能产生少量费用。</span>
         </span>
         <Select
           label="定时测试全部模型"

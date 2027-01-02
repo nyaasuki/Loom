@@ -60,7 +60,7 @@ export function ChannelSheet({
   return (
     <Sheet
       title={channel ? channel.name : "添加渠道"}
-      lead={channel ? providerText(channel.provider) : "先填供应商账号，下一步再加模型。"}
+      lead={channel ? providerText(channel.provider) : undefined}
       art={art}
       artHeight={104}
       onClose={onClose}
@@ -139,15 +139,15 @@ function Rules({
   return (
     <SheetForm
       submit={channel ? "保存" : "添加渠道"}
-      done={channel ? "渠道已保存" : "渠道已添加，再给它加上模型"}
+      done={channel ? "渠道已保存" : "渠道已添加"}
       keepOpen={!channel}
       onSubmit={save}
       after={
         channel ? (
           <Danger
-            text="不再使用这个渠道"
+            text="删除渠道"
             action="删除渠道"
-            question={`${count(channel.models.length)} 个模型和供应商密钥会一起删除，不能恢复。`}
+            question={`${count(channel.models.length)} 个模型和供应商密钥将一并删除，不可恢复。`}
             onConfirm={async () => {
               await actions.deleteChannel(channel.id);
               await client.invalidateQueries();
@@ -159,7 +159,7 @@ function Rules({
     >
       {channel ? null : (
         <>
-          <Field label="供应商" hint="添加以后不能换。">
+          <Field label="供应商" hint="添加后不可更改。">
             {(id) => (
               <Select
                 id={id}
@@ -175,7 +175,7 @@ function Rules({
           {provider === OTHER ? (
             <TextField
               label="供应商代号"
-              hint="填 LiteLLM 文档里的代号，例如 perplexity。"
+              hint="LiteLLM 供应商代号，例如 perplexity。"
               required
               value={code}
               onChange={(event) => setCode(event.target.value)}
@@ -184,7 +184,7 @@ function Rules({
         </>
       )}
       <TextField
-        label="名称，只有管理员能看到"
+        label="名称（仅管理员可见）"
         placeholder="例如：官方直连"
         required
         maxLength={60}
@@ -201,7 +201,7 @@ function Rules({
       />
       <TextField
         label={relay ? "接口地址" : "接口地址（可选）"}
-        hint={relay ? "通常以 /v1 结尾。" : "只有自建或中转服务需要填写。"}
+        hint={relay ? "通常以 /v1 结尾。" : "仅自建或中转服务需要。"}
         type="url"
         required={relay}
         placeholder="https://"
@@ -210,8 +210,8 @@ function Rules({
       />
       <TextField
         label="供应商密钥"
-        hint={channel?.key_hint ? undefined : "加密保存，以后不再显示。"}
-        placeholder={channel?.key_hint ? "已保存，填写就会替换" : "sk-…"}
+        hint={channel?.key_hint ? undefined : "加密保存，不再显示。"}
+        placeholder={channel?.key_hint ? "已保存，留空则不修改" : "sk-…"}
         type="password"
         autoComplete="off"
         required={!channel && !address.trim()}
@@ -221,7 +221,7 @@ function Rules({
       <div className="grid grid-cols-2 gap-4">
         <TextField
           label="优先级"
-          hint="1 最先用"
+          hint="数字小的优先"
           type="number"
           min="1"
           max="100"
@@ -231,7 +231,7 @@ function Rules({
         />
         <TextField
           label="权重"
-          hint="同一级按比例分"
+          hint="同优先级按权重分配"
           type="number"
           min="1"
           max="1000"
@@ -257,11 +257,7 @@ function Rules({
 }
 
 const pausedText = (reason: string | null) =>
-  reason === "gone"
-    ? "上游已下架，已停用"
-    : reason === "unpriced"
-      ? "没有价格，已停用。在“模型”页定价后会自动启用"
-      : "已停用";
+  reason === "gone" ? "上游已下架，已停用" : reason === "unpriced" ? "没有价格，已停用。定价后自动启用" : "已停用";
 
 function Models({ channel }: { channel: Channel }) {
   const client = useQueryClient();
@@ -353,12 +349,9 @@ function Models({ channel }: { channel: Channel }) {
           </ul>
         </div>
       ) : (
-        <p className="text-muted-foreground border-t pt-4">这个渠道还没有模型。</p>
+        <p className="text-muted-foreground border-t pt-4">还没有模型。</p>
       )}
-      <Field
-        label="手动添加，一行一个"
-        hint="用户调用的名称和供应商的不同时，写成“名称 = 供应商模型”。不同渠道用相同的名称，才能互相切换。"
-      >
+      <Field label="手动添加（每行一个）" hint="名称不同时写成“名称 = 供应商模型”。同名模型可跨渠道切换。">
         {(id) => (
           <Textarea
             id={id}

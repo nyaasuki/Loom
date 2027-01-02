@@ -98,12 +98,8 @@ export function Prices() {
     () => (total > 0 && models && recent ? catalog(total, marks(models, recent), sweep.current) : null),
     [total, models, recent],
   );
-  const title = data ? `官方价格表里有 ${count(total)} 个模型。` : "价格同步。";
-  const lead = data
-    ? hours === null
-      ? "现在不自动同步，价格变化不会跟上。"
-      : `${intervalText(hours)}核对一次，有变化的会亮起来。`
-    : "正在读取。";
+  const title = data ? `官方价格表共 ${count(total)} 个模型。` : "价格同步。";
+  const lead = data ? (hours === null ? "自动同步已关闭。" : `${intervalText(hours)}同步一次。`) : "正在读取。";
   return (
     <Page
       title={title}
@@ -128,7 +124,7 @@ export function Prices() {
       {error ? <LoadError error={error} /> : null}
       {data && data.source.source !== "remote" ? (
         <Notice tone="warn">
-          没有下载到最新价格，正在使用安装包自带的价格表。
+          最新价格下载失败，正在使用内置价格表。
           {data.source.fallback_reason ? `原因：${data.source.fallback_reason}` : ""}
         </Notice>
       ) : null}
@@ -139,8 +135,8 @@ export function Prices() {
         <Key color="bg-[var(--dot-coral)]">近 7 天涨价</Key>
         <span className="sm:ml-auto">
           {data
-            ? `${data.source.loaded_at ? `${clock(data.source.loaded_at)} 核对过` : "还没有核对过"}${
-                hours !== null && data.schedule.next_run ? `，下次在 ${clock(data.schedule.next_run)}` : ""
+            ? `${data.source.loaded_at ? `${clock(data.source.loaded_at)} 已同步` : "未同步"}${
+                hours !== null && data.schedule.next_run ? `，下次 ${clock(data.schedule.next_run)}` : ""
               }。单独定价的模型不受影响。`
             : null}
         </span>
@@ -216,9 +212,7 @@ function Changes() {
           </li>
         ))}
       </ul>
-      {data?.items.length === 0 ? (
-        <p className="text-muted-foreground border-t py-8">还没有价格变化。同步发现变化后会记在这里。</p>
-      ) : null}
+      {data?.items.length === 0 ? <p className="text-muted-foreground border-t py-8">还没有价格变化。</p> : null}
       <Pages page={page} total={data?.total ?? 0} onPage={setPage} />
     </Section>
   );

@@ -29,8 +29,8 @@ export function Teams() {
   const close = () => setOpen(null);
   return (
     <Page
-      title={data && !needle && data.total > 0 ? `${count(data.total)} 个团队。` : "团队共用一份余额。"}
-      lead="成员为团队建的密钥只花团队的钱，不动个人余额。"
+      title={data && !needle && data.total > 0 ? `${count(data.total)} 个团队。` : "团队。"}
+      lead="团队密钥只扣团队余额。"
       actions={<Button onClick={() => setOpen({ kind: "create" })}>新建团队</Button>}
     >
       <Input
@@ -60,9 +60,7 @@ export function Teams() {
             ))}
           </ul>
           {data.items.length === 0 ? (
-            <p className="text-muted-foreground border-t py-10">
-              {needle ? "没有匹配的团队。" : "还没有团队。新建一个，充值，再把人加进去。"}
-            </p>
+            <p className="text-muted-foreground border-t py-10">{needle ? "没有匹配的团队。" : "还没有团队。"}</p>
           ) : null}
           <Pages page={page} total={data.total} onPage={setPage} />
         </div>
